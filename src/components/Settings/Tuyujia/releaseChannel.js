@@ -3,6 +3,14 @@ const RELEASE_CHANNELS = ['stable', 'beta'];
 const MANIFEST_TIMEOUT_MS = 10000;
 const runtimeManifestCache = new Map();
 
+export const UPDATE_STATUS_MESSAGES = {
+  checking: '正在检查更新…',
+  switching: '发现新版本，正在切换…',
+  'up-to-date': '当前已是最新版本',
+  offline: '当前离线，联网后再试',
+  error: '更新未完成，稍后可重试'
+};
+
 export const RELEASE_SETTINGS_PATH = '/settings/tuyujia/version';
 
 export function normalizeReleaseChannel(value) {
@@ -167,6 +175,7 @@ export async function fetchReleaseManifest({
   fetchImpl = typeof fetch === 'function' ? fetch : null,
   signal,
   origin,
+  cacheBust = false,
   timeoutMs = MANIFEST_TIMEOUT_MS
 } = {}) {
   if (typeof fetchImpl !== 'function') return null;
@@ -180,7 +189,8 @@ export async function fetchReleaseManifest({
       ? setTimeout(() => controller.abort(), timeoutMs)
       : null;
   try {
-    const response = await fetchImpl('/version.json', {
+    const url = cacheBust ? '/version.json?ts=' + Date.now() : '/version.json';
+    const response = await fetchImpl(url, {
       cache: 'no-store',
       redirect: 'error',
       ...(effectiveSignal ? { signal: effectiveSignal } : {})
@@ -236,7 +246,7 @@ export async function loadRuntimeReleaseChannel({
 
 export function refreshRelease() {
   const url = new URL(window.location.href);
-  url.searchParams.set(REFRESH_PARAM, '1');
+  url.searchParams.set(REFRESH_PARAM, String(Date.now()));
   window.location.replace(url.href);
 }
 

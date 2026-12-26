@@ -677,18 +677,17 @@ describe('Batch 13A Patient Expression IME 4-Zone 5-Key Architecture', () => {
       />
     );
     const apply = jest
-      .spyOn(serviceWorker, 'applyWaitingServiceWorker')
-      .mockImplementation(async ({ beforeActivate, reload }) => {
-        expect(reload).toBe(true);
+      .spyOn(serviceWorker, 'checkForServiceWorkerUpdate')
+      .mockImplementation(async ({ beforeActivate }) => {
         try {
           await beforeActivate();
         } catch (_) {
-          return { applied: false, reason: 'before-activate-failed' };
+          return { status: 'error', reason: 'before-activate-failed' };
         }
         expect(
           createLocalExpressionDraft().load().snapshot.pipeline.outputSnapshot
         ).toEqual([expect.objectContaining(output[0])]);
-        return { applied: true };
+        return { status: 'switching' };
       });
     try {
       window.dispatchEvent(
@@ -714,7 +713,7 @@ describe('Batch 13A Patient Expression IME 4-Zone 5-Key Architecture', () => {
           .dive()
           .find('.ExpressImeDrawer__safeUpdate')
           .text()
-      ).toContain('发现新版本，点此安全更新');
+      ).toContain('立即切新版');
 
       wrapper.setState({
         fullShowOpen: true,
@@ -736,7 +735,7 @@ describe('Batch 13A Patient Expression IME 4-Zone 5-Key Architecture', () => {
           throw new Error('Storage unavailable');
         });
       await safeUpdate();
-      expect(drawer().prop('updateFailed')).toBe(true);
+      expect(drawer().prop('updateStatus')).toBe('error');
       expect(wrapper.find('.Board__menuUpdateDot')).toHaveLength(1);
       expect(wrapper.instance().props.output).toBe(output);
 
@@ -744,9 +743,9 @@ describe('Batch 13A Patient Expression IME 4-Zone 5-Key Architecture', () => {
       expect(apply).toHaveBeenCalledTimes(2);
       expect(wrapper.find('.Board__menuUpdateDot')).toHaveLength(0);
 
-      wrapper.setState({ hasWaitingUpdate: true });
+      wrapper.setState({ hasWaitingUpdate: true, updateInProgress: false });
       apply.mockResolvedValueOnce({
-        applied: false,
+        status: 'error',
         reason: 'no-waiting-worker'
       });
       await safeUpdate();
@@ -754,9 +753,9 @@ describe('Batch 13A Patient Expression IME 4-Zone 5-Key Architecture', () => {
       expect(
         drawer()
           .dive()
-          .find('[role="status"]')
+          .find('.ExpressImeDrawer__release [role="status"]')
           .text()
-      ).toContain('当前没有待安装的更新');
+      ).toContain('更新未完成');
     } finally {
       apply.mockRestore();
       wrapper.unmount();

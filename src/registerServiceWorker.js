@@ -1,3 +1,10 @@
+import {
+  fetchReleaseManifest,
+  isReleaseCommit,
+  normalizeReleaseChannel,
+  refreshRelease
+} from './components/Settings/Tuyujia/releaseChannel';
+
 // The production worker precaches the page during install, then claims it during
 // activation. A completed install alone does not make the current page offline-ready.
 
@@ -95,6 +102,7 @@ export async function applyWaitingServiceWorker(options = {}) {
 
   const {
     beforeActivate,
+    registration: checkedRegistration,
     onActivated,
     reload = false,
     reloadPage = () => {
@@ -112,7 +120,8 @@ export async function applyWaitingServiceWorker(options = {}) {
   const serviceWorker =
     (activeWaitingContext && activeWaitingContext.serviceWorker) ||
     (typeof navigator !== 'undefined' ? navigator.serviceWorker : null);
-  let registration = activeWaitingContext && activeWaitingContext.registration;
+  let registration =
+    checkedRegistration || (activeWaitingContext && activeWaitingContext.registration);
   let waitingWorker = getUsableWaitingWorker(registration, serviceWorker);
 
   if (
@@ -151,7 +160,6 @@ export async function applyWaitingServiceWorker(options = {}) {
 
     return new Promise(resolve => {
       let settled = false;
-      let reloaded = false;
       let timer = null;
 
       const finish = result => {
@@ -171,6 +179,7 @@ export async function applyWaitingServiceWorker(options = {}) {
       };
 
       const onControllerChange = () => {
+        if (serviceWorker.controller !== waitingWorker) return;
         if (
           activeWaitingContext &&
           activeWaitingContext.waitingWorker === waitingWorker
@@ -183,11 +192,8 @@ export async function applyWaitingServiceWorker(options = {}) {
         if (typeof onActivated === 'function') {
           onActivated(payload);
         }
-        if (reload && !reloaded) {
-          reloaded = true;
-          reloadPage();
-        }
         finish(payload);
+        if (reload) reloadPage();
       };
 
       if (
@@ -198,7 +204,10 @@ export async function applyWaitingServiceWorker(options = {}) {
       }
       if (timeoutMs > 0) {
         timer = setTimeout(
-          () => finish({ applied: false, reason: 'activation-timeout' }),
+          () => {
+            if (serviceWorker.controller === waitingWorker) onControllerChange();
+            else finish({ applied: false, reason: 'activation-timeout' });
+          },
           timeoutMs
         );
       }
@@ -215,6 +224,112 @@ export async function applyWaitingServiceWorker(options = {}) {
     pendingUpgradePromise = null;
   });
   return pendingUpgradePromise;
+}
+
+function findWaitingUpdate(registration, serviceWorker, timeoutMs) {
+  if (!registration || typeof registration.update !== 'function') {
+    return Promise.resolve(getUsableWaitingWorker(registration, serviceWorker));
+  }
+
+  return new Promise((resolve, reject) => {
+    let installing;
+    let updateComplete = false;
+    let settled = false;
+    const initialController = serviceWorker.controller;
+    const finish = (worker, error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      registration.removeEventListener('updatefound', inspect);
+      installing?.removeEventListener('statechange', inspect);
+      if (error) reject(error);
+      else resolve(worker);
+    };
+    function inspect() {
+      if (settled) return;
+      const waiting = getUsableWaitingWorker(registration, serviceWorker);
+      if (waiting) {
+        finish(waiting);
+        return;
+      }
+
+      if (registration.installing && registration.installing !== installing) {
+        installing?.removeEventListener('statechange', inspect);
+        installing = registration.installing;
+        installing.addEventListener('statechange', inspect);
+      }
+      if (updateComplete && (!initialController || !installing ||
+        ['redundant', 'activated'].includes(installing.state))) {
+        finish(null);
+      }
+    }
+
+    const timer = setTimeout(
+      () => finish(null, new Error('Service worker check timed out')),
+      timeoutMs
+    );
+    registration.addEventListener('updatefound', inspect);
+    Promise.resolve()
+      .then(() => registration.update())
+      .then(() => {
+        updateComplete = true;
+        inspect();
+      }, () => {
+        updateComplete = true;
+        inspect();
+      });
+    inspect();
+  });
+}
+
+export async function checkForServiceWorkerUpdate({
+  beforeActivate,
+  onSwitching,
+  reloadPage = window.location.reload.bind(window.location),
+  reloadFreshPage = refreshRelease,
+  timeoutMs = 15000
+} = {}) {
+  if (navigator.onLine === false) return { status: 'offline' };
+
+  try {
+    const { serviceWorker } = navigator;
+    const registration = activeWaitingContext?.registration ||
+      await serviceWorker?.getRegistration?.();
+    const waiting = await findWaitingUpdate(registration, serviceWorker, timeoutMs);
+    if (waiting) {
+      const result = await applyWaitingServiceWorker({
+        registration,
+        beforeActivate: async () => {
+          await beforeActivate?.();
+          onSwitching?.();
+        },
+        reload: true,
+        reloadPage
+      });
+      return {
+        status: result.applied ? 'switching' : 'error',
+        reason: result.reason
+      };
+    }
+
+    const manifest = await fetchReleaseManifest({ cacheBust: true });
+    const currentCommit = process.env.REACT_APP_RELEASE_COMMIT;
+    const channel = normalizeReleaseChannel(process.env.REACT_APP_RELEASE_CHANNEL);
+    if (!isReleaseCommit(currentCommit) || !manifest?.commit ||
+      (channel && manifest.channel !== channel)) {
+      return { status: navigator.onLine === false ? 'offline' : 'error' };
+    }
+    if (manifest.commit === currentCommit.toLowerCase()) {
+      return { status: 'up-to-date' };
+    }
+
+    await beforeActivate?.();
+    onSwitching?.();
+    reloadFreshPage();
+    return { status: 'switching' };
+  } catch (_) {
+    return { status: navigator.onLine === false ? 'offline' : 'error' };
+  }
 }
 
 export function runWhenPageLoaded(callback) {

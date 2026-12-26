@@ -1,7 +1,7 @@
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import BoardMenuDrawer from '../BoardMenuDrawer';
-import { mount } from 'enzyme';
+import { mount, shallow } from 'enzyme';
 import boardsData from '../../../api/boards.json';
 import messages from '../../../translations/zh-CN.communication';
 
@@ -56,5 +56,38 @@ describe('Board menu clue search', () => {
     tap('cue-return-btn');
     expect(add).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Board menu release controls', () => {
+  it('has an always-present update button, short build version and accessible status', () => {
+    const priorCommit = process.env.REACT_APP_RELEASE_COMMIT;
+    process.env.REACT_APP_RELEASE_COMMIT = '3583d13e7df4a5af820f864b2446a864e62f9e28';
+    const onSafeUpdate = jest.fn();
+    const drawer = shallow(<BoardMenuDrawer
+      open
+      highContrast
+      onSafeUpdate={onSafeUpdate}
+      onClose={jest.fn()}
+      onSelectGallery={jest.fn()}
+    />);
+    try {
+      const footer = () => drawer.find('footer.CommunicationSupportHighContrast');
+      const button = () => footer().find('button');
+      expect(footer().text()).toContain('当前版本 3583d13');
+      expect(button().text()).toContain('检查更新');
+      button().simulate('click');
+      expect(onSafeUpdate).toHaveBeenCalledTimes(1);
+      drawer.setProps({ hasWaitingUpdate: true, updateInProgress: true, updateStatus: 'checking' });
+      expect(button().text()).toContain('立即切新版');
+      expect(button().prop('disabled')).toBe(true);
+      expect(footer().find('[role="status"] span').text()).toBe('正在检查更新…');
+      drawer.setProps({ updateInProgress: false, updateStatus: 'offline' });
+      expect(footer().find('[role="status"] span').text()).toBe('当前离线，联网后再试');
+    } finally {
+      drawer.unmount();
+      if (priorCommit === undefined) delete process.env.REACT_APP_RELEASE_COMMIT;
+      else process.env.REACT_APP_RELEASE_COMMIT = priorCommit;
+    }
   });
 });

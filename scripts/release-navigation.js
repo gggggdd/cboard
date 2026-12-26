@@ -41,7 +41,7 @@ self.addEventListener('fetch', event => {
     return;
 
   event.respondWith(
-    fetch(request).catch(async error => {
+    fetch(request, { cache: 'reload' }).catch(async error => {
       const indexUrl = new URL('/index.html', self.location).href;
       const cache = await caches.open(cacheName);
       const cachedPage = await cache.match(urlsToCacheKeys.get(indexUrl));

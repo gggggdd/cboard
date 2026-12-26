@@ -6,9 +6,13 @@ import Paper from '@material-ui/core/Paper';
 import FullScreenDialog from '../../UI/FullScreenDialog';
 import messages from './Tuyujia.messages';
 import {
+  checkForServiceWorkerUpdate,
+  subscribeWaitingServiceWorker
+} from '../../../registerServiceWorker';
+import {
   isReleaseUpdateAvailable,
   loadRuntimeReleaseChannel,
-  refreshRelease,
+  UPDATE_STATUS_MESSAGES,
   resolveReleaseChannel
 } from './releaseChannel';
 import './Tuyujia.css';
@@ -86,6 +90,28 @@ export default function ReleaseChannelSettings({ history, onRefresh }) {
   const { release, hasUpdate } = useReleaseChannelState();
   const { channel, alternateUrl } = release;
   const isBeta = channel === 'beta';
+  const [hasWaitingUpdate, setHasWaitingUpdate] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState(null);
+  const busy = updateStatus === 'checking' || updateStatus === 'switching';
+
+  useEffect(() => subscribeWaitingServiceWorker(
+    update => setHasWaitingUpdate(update.hasWaitingUpdate)
+  ), []);
+
+  async function handleRefresh() {
+    setUpdateStatus('checking');
+    try {
+      const result = await onRefresh({
+        onSwitching: () => setUpdateStatus('switching')
+      });
+      setUpdateStatus(result?.status || null);
+      if (result?.status === 'up-to-date' || result?.reason === 'no-waiting-worker') {
+        setHasWaitingUpdate(false);
+      }
+    } catch (_) {
+      setUpdateStatus('error');
+    }
+  }
 
   return (
     <FullScreenDialog
@@ -112,11 +138,12 @@ export default function ReleaseChannelSettings({ history, onRefresh }) {
           </>
         )}
         <div className="TuyujiaSettings__releaseUpdate" aria-live="polite">
-          {hasUpdate && (
-            <Button color="primary" onClick={onRefresh}>
+          {(hasUpdate || hasWaitingUpdate) && (
+            <Button color="primary" onClick={handleRefresh} disabled={busy}>
               <FormattedMessage {...messages.releaseRefresh} />
             </Button>
           )}
+          {UPDATE_STATUS_MESSAGES[updateStatus]}
         </div>
       </Paper>
     </FullScreenDialog>
@@ -128,4 +155,4 @@ ReleaseChannelSettings.propTypes = {
   onRefresh: PropTypes.func
 };
 
-ReleaseChannelSettings.defaultProps = { onRefresh: refreshRelease };
+ReleaseChannelSettings.defaultProps = { onRefresh: checkForServiceWorkerUpdate };

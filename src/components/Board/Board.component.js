@@ -72,8 +72,9 @@ import {
   RELEASE_HOLD_MS,
   saveBoardAccessibility
 } from './boardAccessibility';
+import { refreshRelease } from '../Settings/Tuyujia/releaseChannel';
 import {
-  applyWaitingServiceWorker,
+  checkForServiceWorkerUpdate,
   subscribeWaitingServiceWorker
 } from '../../registerServiceWorker';
 import {
@@ -403,7 +404,7 @@ export class Board extends Component {
       commMethodScannerSuppressed,
       hasWaitingUpdate: false,
       updateInProgress: false,
-      updateFailed: false,
+      updateStatus: null,
       fullShowOpen: false,
       fullShowMode: 'seq',
       fullShowIndex: 0,
@@ -535,7 +536,7 @@ export class Board extends Component {
     this.initializeDraftRecovery();
     this.stopWaitingUpdates = subscribeWaitingServiceWorker(
       ({ hasWaitingUpdate }) => {
-        this.setState({ hasWaitingUpdate, updateFailed: false });
+        this.setState({ hasWaitingUpdate });
       }
     );
     this.wakeLockController = createScreenWakeLockController();
@@ -1068,41 +1069,37 @@ export class Board extends Component {
 
   handleSafeUpdate = async () => {
     if (!this.canApplyBoardUpdate() || this.state.updateInProgress) return;
-    this.setState({ updateInProgress: true, updateFailed: false });
+    this.setState({ updateInProgress: true, updateStatus: 'checking' });
     let savedOutput;
-    let result;
-    try {
-      result = await applyWaitingServiceWorker({
-        beforeActivate: () => {
-          if (!this.canApplyBoardUpdate())
-            throw new Error('Update menu closed');
-          savedOutput = this.props.output;
-          if (
-            savedOutput?.length &&
-            savedOutput !== this.confirmedDraftOutput
-          ) {
-            this.saveExpressionDraft(savedOutput);
-          }
-        },
-        reload: true,
-        reloadPage: () => {
-          if (this.canApplyBoardUpdate() && this.props.output === savedOutput) {
-            window.location.reload();
-          }
-        }
-      });
-    } catch (_) {
-      result = { applied: false };
-    } finally {
-      if (this.stopWaitingUpdates) {
-        this.setState({
-          updateInProgress: false,
-          updateFailed: !result?.applied,
-          ...(result?.applied || result?.reason === 'no-waiting-worker'
-            ? { hasWaitingUpdate: false }
-            : {})
-        });
+    let reloadDeferred = false;
+    const guardReload = navigate => {
+      if (this.canApplyBoardUpdate() && this.props.output === savedOutput) {
+        navigate();
+      } else {
+        reloadDeferred = true;
       }
+    };
+
+    const result = await checkForServiceWorkerUpdate({
+      beforeActivate: () => {
+        if (!this.canApplyBoardUpdate()) throw new Error('Update menu closed');
+        savedOutput = this.props.output;
+        if (savedOutput?.length && savedOutput !== this.confirmedDraftOutput) {
+          this.saveExpressionDraft(savedOutput);
+        }
+      },
+      onSwitching: () => this.setState({ updateStatus: 'switching' }),
+      reloadPage: () => guardReload(() => window.location.reload()),
+      reloadFreshPage: () => guardReload(refreshRelease)
+    });
+    if (this.stopWaitingUpdates) {
+      const updateStatus = reloadDeferred ? 'error' : result.status;
+      this.setState({
+        updateInProgress: updateStatus === 'switching',
+        updateStatus,
+        ...(result.status === 'switching' || result.status === 'up-to-date' ||
+          result.reason === 'no-waiting-worker' ? { hasWaitingUpdate: false } : {})
+      });
     }
   };
 
@@ -3930,7 +3927,7 @@ export class Board extends Component {
               this.state.hasWaitingUpdate && !this.isAnyOverlayLocked(false)
             }
             updateInProgress={this.state.updateInProgress}
-            updateFailed={this.state.updateFailed}
+            updateStatus={this.state.updateStatus}
             onSafeUpdate={this.handleSafeUpdate}
             onClose={() => this.setState({ menuDrawerOpen: false })}
             onStopSpeech={() => this.stopAllSpeech(false)}

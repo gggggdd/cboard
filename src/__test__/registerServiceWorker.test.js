@@ -3,6 +3,7 @@ import register, {
   SW_SKIP_WAITING_MESSAGE,
   SW_WAITING_UPDATE_EVENT,
   applyWaitingServiceWorker,
+  checkForServiceWorkerUpdate,
   getWaitingServiceWorkerState,
   subscribeWaitingServiceWorker,
   unregister
@@ -371,6 +372,98 @@ describe('registerServiceWorker readiness', () => {
     await flushPromises();
     expect(registration.unregister).toHaveBeenCalledTimes(1);
     expect(worker.register).not.toHaveBeenCalled();
+  });
+
+  describe('explicit update check', () => {
+    beforeEach(() => {
+      worker.controller = registration.active = makeWorker('activated');
+      worker.getRegistration.mockResolvedValue(registration);
+      registration.update = jest.fn().mockResolvedValue(registration);
+      process.env.REACT_APP_RELEASE_COMMIT = 'a'.repeat(40);
+      process.env.REACT_APP_RELEASE_CHANNEL = 'beta';
+    });
+
+    it('returns offline without touching the worker or fetching the manifest', async () => {
+      jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      expect(await checkForServiceWorkerUpdate()).toEqual({ status: 'offline' });
+      expect(worker.getRegistration).not.toHaveBeenCalled();
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it.each(['waiting', 'installing'])('activates a %s worker after saving and reloads only when it controls the page', async state => {
+      const next = makeWorker(state === 'waiting' ? 'installed' : 'installing');
+      next.postMessage = jest.fn();
+      if (state === 'waiting') registration.waiting = next;
+      else registration.update.mockImplementation(async () => {
+        registration.installing = next;
+        dispatch(registration, 'updatefound');
+      });
+      const beforeActivate = jest.fn();
+      const onSwitching = jest.fn();
+      const reloadPage = jest.fn();
+      const result = checkForServiceWorkerUpdate({ beforeActivate, onSwitching, reloadPage });
+
+      await flushPromises();
+      if (state === 'installing') {
+        expect(next.postMessage).not.toHaveBeenCalled();
+        registration.waiting = next;
+        registration.installing = null;
+        next.state = 'installed';
+        dispatch(next, 'statechange');
+        await flushPromises();
+      }
+      expect(registration.update).toHaveBeenCalledTimes(1);
+      expect(beforeActivate).toHaveBeenCalledTimes(1);
+      expect(onSwitching).toHaveBeenCalledTimes(1);
+      expect(next.postMessage).toHaveBeenCalledWith(SW_SKIP_WAITING_MESSAGE);
+      dispatch(worker, 'controllerchange');
+      expect(reloadPage).not.toHaveBeenCalled();
+      activate(next);
+      control(next);
+      expect(await result).toMatchObject({ status: 'switching' });
+      expect(reloadPage).toHaveBeenCalledTimes(1);
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a', 'beta', 'up-to-date'],
+      ['b', 'beta', 'switching'],
+      ['b', 'stable', 'error']
+    ])('validates a cache-busted manifest (%s, %s)', async (commit, channel, status) => {
+      global.fetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({ channel, commit: commit.repeat(40) })
+      });
+      const beforeActivate = jest.fn();
+      const reloadFreshPage = jest.fn();
+      expect(await checkForServiceWorkerUpdate({ beforeActivate, reloadFreshPage }))
+        .toEqual({ status });
+      expect(global.fetch).toHaveBeenCalledWith(
+        expect.stringMatching(/^\/version\.json\?ts=\d+$/),
+        expect.objectContaining({ cache: 'no-store' })
+      );
+      expect(beforeActivate).toHaveBeenCalledTimes(status === 'switching' ? 1 : 0);
+      expect(reloadFreshPage).toHaveBeenCalledTimes(status === 'switching' ? 1 : 0);
+    });
+
+    it('times out an unresponsive activation without reloading an old controller', async () => {
+      jest.useFakeTimers();
+      try {
+        const next = makeWorker('installed');
+        next.postMessage = jest.fn();
+        registration.waiting = next;
+        const reloadPage = jest.fn();
+        const result = checkForServiceWorkerUpdate({ reloadPage });
+        await flushPromises();
+        expect(next.postMessage).toHaveBeenCalledTimes(1);
+        jest.advanceTimersByTime(8000);
+        expect(await result).toEqual({ status: 'error', reason: 'activation-timeout' });
+        control(next);
+        expect(reloadPage).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   describe('controlled waiting update notification and safe activation hook', () => {

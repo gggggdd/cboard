@@ -1933,7 +1933,21 @@
   gap: 8px;
 }
 
+.ExpressImeDrawer__release {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: #122320;
+  overflow-wrap: anywhere;
+}
+
+.ExpressImeDrawer__release.CommunicationSupportHighContrast {
+  background: #fff;
+  color: #000;
+}
+
 .ExpressImeDrawer__safeUpdate {
+  min-height: 48px;
   background: #edf6f3;
   border-color: #a7c7bc;
   color: #145343;

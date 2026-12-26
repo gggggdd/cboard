@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
+import { UPDATE_STATUS_MESSAGES } from '../Settings/Tuyujia/releaseChannel';
 import BoardMotionDialog from './BoardMotionDialog';
 import { DEFAULT_BOARD_ACCESSIBILITY } from './boardAccessibility';
 import { isScreenWakeLockSupported } from '../../common/communicationSupport/screenWakeLock';
@@ -24,7 +25,7 @@ export default function BoardMenuDrawer({
   isSpeaking,
   hasWaitingUpdate,
   updateInProgress,
-  updateFailed,
+  updateStatus,
   onSafeUpdate,
   galleries,
   activeGalleryId,
@@ -61,6 +62,7 @@ export default function BoardMenuDrawer({
 }) {
   const [activeTool, setActiveTool] = useState(null);
   const lastTool = useRef(null);
+  const version = process.env.REACT_APP_RELEASE_COMMIT?.slice(0, 7);
   useEffect(() => {
     if (activeTool) lastTool.current = activeTool;
   }, [activeTool]);
@@ -135,26 +137,6 @@ export default function BoardMenuDrawer({
                 <span>关闭</span>
               </button>
             </div>
-
-            {open && !activeTool && hasWaitingUpdate && (
-              <button
-                type="button"
-                className="ExpressImeModalBtn ExpressImeDrawer__safeUpdate"
-                onClick={onSafeUpdate}
-                disabled={updateInProgress}
-              >
-                <ExpressImeIcon kind="refresh" size={20} />
-                <span>{updateInProgress ? '正在安全更新…' : '发现新版本，点此安全更新'}</span>
-              </button>
-            )}
-            {open && !activeTool && updateFailed && (
-              <p className="ExpressImeHintLine" role="status">
-                <ExpressImeIcon kind="warn" size={18} />
-                <span>
-                  {hasWaitingUpdate ? '更新未完成，稍后可重试' : '当前没有待安装的更新，可稍后重新打开页面'}
-                </span>
-              </p>
-            )}
 
             <h3>切换当前图库</h3>
             <div
@@ -512,6 +494,27 @@ export default function BoardMenuDrawer({
               </span>
               <small>随时重新查看</small>
             </button>
+            <footer
+              className={highContrast ? 'ExpressImeDrawer__release CommunicationSupportHighContrast' : 'ExpressImeDrawer__release'}
+            >
+              <div>{version ? `当前版本 ${version}` : '当前版本未知'}</div>
+              <button
+                type="button"
+                className="ExpressImeModalBtn ExpressImeDrawer__safeUpdate"
+                onClick={onSafeUpdate}
+                disabled={updateInProgress}
+              >
+                <ExpressImeIcon kind="refresh" size={20} />
+                <span>{hasWaitingUpdate ? '立即切新版' : '检查更新'}</span>
+              </button>
+              <div className="ExpressImeHintLine" role="status">
+                <ExpressImeIcon
+                  kind={updateStatus === 'error' || updateStatus === 'offline' ? 'warn' : 'info'}
+                  size={18}
+                />
+                <span>{UPDATE_STATUS_MESSAGES[updateStatus]}</span>
+              </div>
+            </footer>
           </div>
           <button
             type="button"
@@ -759,7 +762,7 @@ BoardMenuDrawer.propTypes = {
   isSpeaking: PropTypes.bool,
   hasWaitingUpdate: PropTypes.bool,
   updateInProgress: PropTypes.bool,
-  updateFailed: PropTypes.bool,
+  updateStatus: PropTypes.string,
   onSafeUpdate: PropTypes.func,
   galleries: PropTypes.arrayOf(PropTypes.object),
   activeGalleryId: PropTypes.string,
@@ -816,7 +819,7 @@ BoardMenuDrawer.defaultProps = {
   isSpeaking: false,
   hasWaitingUpdate: false,
   updateInProgress: false,
-  updateFailed: false,
+  updateStatus: null,
   onSafeUpdate: null,
   galleries: [],
   activeGalleryId: '',

@@ -3,6 +3,10 @@ import ReactDOM from 'react-dom';
 import { act } from 'react-dom/test-utils';
 import { IntlProvider } from 'react-intl';
 import zhMessages from '../../../translations/zh-CN.aac-review.json';
+import {
+  SW_WAITING_UPDATE_EVENT,
+  SW_SKIP_WAITING_MESSAGE
+} from '../../../registerServiceWorker';
 import ReleaseChannelSettings from './ReleaseChannel.component';
 import {
   clearReleaseRefreshParam,
@@ -66,13 +70,13 @@ describe('TuYuJia release settings', () => {
     global.fetch = originalFetch;
   });
 
-  async function render() {
+  async function render(refresh = onRefresh) {
     await act(async () => {
       ReactDOM.render(
         <IntlProvider locale="en" messages={zhMessages}>
           <ReleaseChannelSettings
             history={{ replace: jest.fn() }}
-            onRefresh={onRefresh}
+            onRefresh={refresh}
           />
         </IntlProvider>,
         container
@@ -103,10 +107,55 @@ describe('TuYuJia release settings', () => {
     const refresh = container.querySelector('button');
     expect(refresh.textContent).toBe('检测到新版本，点击刷新生效');
     expect(onRefresh).not.toHaveBeenCalled();
-    act(() => {
+    await act(async () => {
       refresh.click();
     });
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  test('offers a waiting worker update and posts SKIP_WAITING through the default button', async () => {
+    global.fetch.mockResolvedValue(manifest('stable', currentCommit));
+    const originalWorker = navigator.serviceWorker;
+    const reload = jest.spyOn(window.location, 'reload').mockImplementation(() => {});
+    const controller = { state: 'activated' };
+    const worker = Object.assign(new EventTarget(), { controller });
+    const waiting = {
+      state: 'installed',
+      postMessage: jest.fn(() => {
+        worker.controller = waiting;
+        worker.dispatchEvent(new Event('controllerchange'));
+      })
+    };
+    const registration = Object.assign(new EventTarget(), {
+      active: controller,
+      waiting,
+      update: jest.fn().mockResolvedValue(undefined)
+    });
+    worker.getRegistration = jest.fn().mockResolvedValue(registration);
+    navigator.serviceWorker = worker;
+    try {
+      await render(null);
+      await act(async () => {
+        ReactDOM.render(
+          <IntlProvider locale="en" messages={zhMessages}>
+            <ReleaseChannelSettings history={{ replace: jest.fn() }} />
+          </IntlProvider>,
+          container
+        );
+        window.dispatchEvent(new CustomEvent(SW_WAITING_UPDATE_EVENT, {
+          detail: { hasWaitingUpdate: true }
+        }));
+      });
+      expect(reload).not.toHaveBeenCalled();
+      await act(async () => {
+        container.querySelector('button').click();
+      });
+      expect(registration.update).toHaveBeenCalledTimes(1);
+      expect(waiting.postMessage).toHaveBeenCalledWith(SW_SKIP_WAITING_MESSAGE);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      navigator.serviceWorker = originalWorker;
+    }
   });
 
   test.each([
