@@ -13,7 +13,11 @@ jest.mock('../../../constants', () => ({
   IS_BROWSING_FROM_SAFARI: false
 }));
 jest.mock('../../../store', () => ({ getStore: jest.fn() }));
-jest.mock('../../../api', () => ({ getAzureVoices: jest.fn(async () => []) }));
+jest.mock('../../../api', () => ({
+  getAzureVoices: jest.fn(async () => []),
+  getCommunicationAiHealth: jest.fn(async () => ({ speechConfigured: true })),
+  synthesizeCommunicationSpeech: jest.fn()
+}));
 jest.mock('../../../cordova-util', () => ({ isAndroid: () => false }));
 jest.mock('../engine/elevenlabs', () => ({
   validateApiKeyFormat: () => true,
@@ -120,6 +124,72 @@ describe('existing CBoard speech engine lifecycle', () => {
   const completed = () => ({
     reason: azure.ResultReason.SynthesizingAudioCompleted,
     audioData: new Uint8Array([1])
+  });
+
+  const property = require('../../../testProperty');
+  const requests = pick => Array.from({ length: 1 + pick(5) }, () =>
+    [local.voiceURI, cloud.voiceURI, eleven.voiceURI, 'missing'][pick(4)]);
+
+  test('W20 only the final reentrant request reaches native speech without consent', () =>
+    property(20106, 48, requests, async trace => {
+      tts.cancel();
+      tts.setCloudTtsFallbackEnabled(false);
+      jest.clearAllMocks();
+      const play = i => tts.speak('phrase ' + i, {
+        voiceURI: trace[i],
+        onLocalVoices: () => i + 1 < trace.length && play(i + 1)
+      });
+      if (trace.length) await play(0);
+      await flush();
+      expect(platform.speak.mock.calls.map(([msg]) => msg.text))
+        .toEqual(trace.length ? ['phrase ' + (trace.length - 1)] : []);
+      expect(sdk.speakTextAsync).not.toHaveBeenCalled();
+      expect(elevenEngine.synthesizeSpeechElevenLabs).not.toHaveBeenCalled();
+      expect(audio.play).not.toHaveBeenCalled();
+    }));
+
+  test('W20 a silent native engine times out once without cloud escalation', () =>
+    property(20107, 32, requests, async trace => {
+      tts.setCloudTtsFallbackEnabled(false);
+      jest.clearAllMocks();
+      for (const voiceURI of trace) {
+        const done = jest.fn();
+        await tts.speak('silent fixture', { voiceURI, onend: done });
+        jest.advanceTimersByTime(60000);
+        await flush();
+        expect(done).toHaveBeenCalledTimes(1);
+        expect(done).toHaveBeenCalledWith(expect.objectContaining({ error: true, reason: 'timeout' }));
+      }
+      expect(sdk.speakTextAsync).not.toHaveBeenCalled();
+      expect(elevenEngine.synthesizeSpeechElevenLabs).not.toHaveBeenCalled();
+    }));
+
+  test('W20 denies Mandarin cloud fallback when native speech is absent', async () => {
+    window.speechSynthesis = undefined;
+    try {
+      let isolated;
+      let api;
+      jest.isolateModules(() => {
+        isolated = require('../tts').default;
+        api = require('../../../api');
+      });
+      isolated.setCloudTtsFallbackEnabled(false);
+      await property(20110, 32, requests, async trace => {
+        jest.clearAllMocks();
+        for (const voiceURI of trace) {
+          const done = jest.fn();
+          await isolated.speak('测试语音', { voiceURI, lang: 'zh-CN', onend: done });
+          expect(done).toHaveBeenCalledWith(expect.objectContaining({ error: true }));
+        }
+        expect(api.getCommunicationAiHealth).not.toHaveBeenCalled();
+        expect(api.synthesizeCommunicationSpeech).not.toHaveBeenCalled();
+        expect(sdk.speakTextAsync).not.toHaveBeenCalled();
+        expect(elevenEngine.synthesizeSpeechElevenLabs).not.toHaveBeenCalled();
+        expect(audio.play).not.toHaveBeenCalled();
+      });
+    } finally {
+      window.speechSynthesis = platform;
+    }
   });
 
   test('W19 voice notification replacing A with B never queues A after B', async () => {

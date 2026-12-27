@@ -727,6 +727,9 @@ export function applyRemoteChangesToState({
         preFetchSyncMeta[boardId]?.status === SYNC_STATUS.PENDING;
       const isNowPending =
         postFetchSyncMeta[boardId]?.status === SYNC_STATUS.PENDING;
+      // A pending short ID still needs POST. A colliding remote body
+      // cannot be an acknowledgement of that local creation.
+      if (isNowPending && isLocalBoard(body)) return null;
       if (!wasPending && isNowPending) return null;
       return body;
     };
