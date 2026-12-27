@@ -1599,6 +1599,26 @@ describe('syncBoards', () => {
     ).toBeDefined();
   });
 
+  it('W19 preserves an offline edit made during deletion confirmation', async () => {
+    const API = require('../../../api/api').default;
+    const id = '123456789012345678901234';
+    const board = {
+      ...initialState.board,
+      boards: [{ ...mockBoard, id, lastEdited: '2024-01-01T00:00:00Z' }],
+      syncMeta: { [id]: { status: types.SYNC_STATUS.SYNCED } }
+    };
+    const store = mockStore({ ...initialState, board });
+    API.getBoardsByIds = jest.fn(async () => {
+      board.syncMeta = { [id]: { status: types.SYNC_STATUS.PENDING } };
+      return { data: [] };
+    });
+    await store.dispatch(actions.syncBoards([]));
+    expect(API.getBoardsByIds).toHaveBeenCalledWith([id]);
+    expect(store.getActions().map(a => a.type)).not.toContain(
+      types.DELETE_API_BOARD_SUCCESS
+    );
+  });
+
   it('should keep a deletion candidate when the confirmation response has an unexpected shape (PULL)', async () => {
     const API = require('../../../api/api').default;
     // A response without a data array proves nothing about the candidate, so

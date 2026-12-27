@@ -813,6 +813,8 @@ const tts = {
     }
     if (!request.isCurrent()) return;
     if (voices.length) onLocalVoices?.(voices);
+    // The voice listener can synchronously start a replacement utterance.
+    if (!request.isCurrent()) return;
 
     const usableVoices = usable(voices);
     const preferredLang = chinese && !isChineseLanguage(lang) ? 'zh-CN' : lang;

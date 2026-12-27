@@ -689,6 +689,9 @@ export function applyRemoteChangesToState({
     const preFetchSyncMeta = getState().board.syncMeta;
 
     boardIdsToDelete.forEach(boardId => {
+      // The user may have edited the board while confirmation was in flight.
+      if (getState().board.syncMeta[boardId]?.status === SYNC_STATUS.PENDING)
+        return;
       dispatch(deleteApiBoardSuccess({ id: boardId }));
     });
 

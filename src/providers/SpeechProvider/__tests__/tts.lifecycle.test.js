@@ -122,6 +122,18 @@ describe('existing CBoard speech engine lifecycle', () => {
     audioData: new Uint8Array([1])
   });
 
+  test('W19 voice notification replacing A with B never queues A after B', async () => {
+    tts.setCloudTtsFallbackEnabled(false);
+    await tts.speak('first', {
+      voiceURI: local.voiceURI,
+      onLocalVoices: () => tts.speak('second', { voiceURI: local.voiceURI })
+    });
+    await flush();
+    expect(platform.speak.mock.calls.map(([msg]) => msg.text)).toEqual(['second']);
+    expect(sdk.speakTextAsync).not.toHaveBeenCalled();
+    expect(elevenEngine.synthesizeSpeechElevenLabs).not.toHaveBeenCalled();
+  });
+
   test('undefined speechSynthesis returns no local voices and reports playback failure', async () => {
     window.speechSynthesis = undefined;
     let isolated;
