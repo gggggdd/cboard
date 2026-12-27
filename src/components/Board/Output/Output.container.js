@@ -57,6 +57,7 @@ export class OutputContainer extends Component {
      */
     intl: intlShape,
     clickOutput: PropTypes.func.isRequired,
+    suspended: PropTypes.bool,
     leftHanded: PropTypes.bool,
     preferRealPhotos: PropTypes.bool,
     boards: PropTypes.arrayOf(PropTypes.object),
@@ -461,6 +462,7 @@ export class OutputContainer extends Component {
 
   handleRepeatLastSpokenSentence = event => {
     if (
+      this.props.suspended ||
       event.defaultPrevented ||
       shouldIgnoreKeyEvent(event) ||
       isEditableTarget(event.target) ||

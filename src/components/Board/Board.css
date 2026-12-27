@@ -36,6 +36,7 @@
 }
 
 /* Hard Redline: prevent display:flex from ever overriding [hidden] */
+.Board[hidden],
 .Board [hidden],
 .ExpressImeOverlayDialog [hidden],
 .ExpressImeDrawerDialog [hidden],

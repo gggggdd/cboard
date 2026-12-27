@@ -51,6 +51,7 @@ export default function BoardMenuDrawer({
   onOpenManagement,
   onOpenPassport,
   onOpenGuide,
+  onSimpleExpression,
   accessibility,
   onAccessibilityChange,
   highContrast,
@@ -138,6 +139,24 @@ export default function BoardMenuDrawer({
               </button>
             </div>
 
+            {onSimpleExpression && (
+              <button
+                type="button"
+                className="ExpressImeDrawerRow"
+                style={{ minHeight: 48 }}
+                disabled={updateInProgress}
+                onClick={() => {
+                  closeAll();
+                  onSimpleExpression();
+                }}
+              >
+                <span className="ExpressImeDrawerRow__lead">
+                  <ExpressImeIcon kind="expressCompact" size={24} />
+                  <span>极简表达</span>
+                </span>
+                <small>三张大卡，随时返回完整图板</small>
+              </button>
+            )}
             <h3>切换当前图库</h3>
             <div
               className="ExpressImeGalleryPicker"
@@ -789,6 +808,7 @@ BoardMenuDrawer.propTypes = {
   onOpenManagement: PropTypes.func,
   onOpenPassport: PropTypes.func,
   onOpenGuide: PropTypes.func,
+  onSimpleExpression: PropTypes.func,
   accessibility: PropTypes.shape({
     tapDedupMs: PropTypes.number,
     touchRelease: PropTypes.bool,
@@ -845,6 +865,7 @@ BoardMenuDrawer.defaultProps = {
   onOpenManagement: null,
   onOpenPassport: null,
   onOpenGuide: null,
+  onSimpleExpression: null,
   accessibility: DEFAULT_BOARD_ACCESSIBILITY,
   onAccessibilityChange: () => {},
   onMethodPreferencesChange: null,

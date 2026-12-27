@@ -65,6 +65,7 @@ import CandidateSentencesDialog, {
   synthesizeNaturalBaseSentence
 } from './CandidateSentencesDialog';
 import BoardMenuDrawer from './BoardMenuDrawer';
+import SimpleExpressionBoard from './SimpleExpressionBoard';
 import {
   isBeginnerCoreTile,
   isReleaseTap,
@@ -253,9 +254,8 @@ function readSavedCoreMode(initialCoreMode) {
     return initialCoreMode;
   }
   try {
-    return window.localStorage.getItem(CORE_MODE_STORAGE_KEY) === 'express'
-      ? 'express'
-      : 'receive';
+    const mode = window.localStorage.getItem(CORE_MODE_STORAGE_KEY);
+    return mode === 'express' || mode === 'simple' ? mode : 'receive';
   } catch (_) {
     return 'receive';
   }
@@ -393,8 +393,13 @@ export class Board extends Component {
     );
     const initialOrdering = loadPictogramOrdering();
 
+    const initialMode = readSavedCoreMode(props.initialCoreMode);
+    const simpleExpression =
+      initialMode === 'simple' && !props.isSelecting && !props.isSaving;
     this.state = {
-      coreMode: readSavedCoreMode(props.initialCoreMode),
+      coreMode: initialMode === 'simple' ? 'express' : initialMode,
+      simpleExpression,
+      fullBoardReady: !simpleExpression,
       dTab: 'keyboard',
       phraseContext: '全部',
       menuDrawerOpen: false,
@@ -454,6 +459,9 @@ export class Board extends Component {
     this.fixedBoardContainerRef = React.createRef();
     this.phrasesScrollerRef = React.createRef();
     this.boardRootRef = React.createRef();
+    this.simpleRootRef = React.createRef();
+    this.simpleExpressionRef = React.createRef();
+    this.simpleInputTarget = document.createElement('div');
     this.scanEscapeCount = 0;
     this.lastScanEscape = 0;
     this.scannerRef = React.createRef();
@@ -524,21 +532,12 @@ export class Board extends Component {
     }
     this.updateCompactViewport();
     this.syncHighContrastBodyClass(Boolean(this.state.preferences?.highContrast));
-    // React's touchmove is passive in Chrome. Claim vertical collapse before native pan.
-    this.boardRootRef.current?.addEventListener(
-      'touchmove',
-      this.moveBoardSwipe,
-      {
-        passive: false
-      }
-    );
-
     this.unsubscribeConversationChanges = subscribeConversationChanges(() =>
       this.refreshPredictionQuestion()
     );
     this.refreshPredictionQuestion();
     this.refreshLocalStores();
-    this.initializeDraftRecovery();
+    if (this.state.fullBoardReady) this.initializeFullBoard();
     this.stopWaitingUpdates = subscribeWaitingServiceWorker(
       ({ hasWaitingUpdate }) => {
         this.setState({ hasWaitingUpdate });
@@ -554,7 +553,22 @@ export class Board extends Component {
     });
   }
 
+  initializeFullBoard() {
+    // React's touchmove is passive in Chrome. Claim vertical collapse before native pan.
+    this.boardRootRef.current?.addEventListener(
+      'touchmove',
+      this.moveBoardSwipe,
+      {
+        passive: false
+      }
+    );
+    this.initializeDraftRecovery();
+  }
+
   componentDidUpdate(previousProps, previousState) {
+    if (!previousState.fullBoardReady && this.state.fullBoardReady) {
+      this.initializeFullBoard();
+    }
     if (
       Boolean(previousState.preferences?.highContrast) !==
       Boolean(this.state.preferences?.highContrast)
@@ -1849,16 +1863,28 @@ export class Board extends Component {
     this.speakText(floorHolder.text, undefined, { preferStatic: true });
   };
 
+  cancelProvider = () => {
+    this.simpleExpressionRef.current?.invalidateSpeech();
+    try {
+      if (this.props.cancelSpeech) {
+        this.props.cancelSpeech();
+        return;
+      }
+    } catch (_) {}
+    try {
+      window.speechSynthesis?.cancel?.();
+    } catch (_) {}
+  };
+
   stopAllSpeech = (silent = false) => {
     this.cancelAutoCountdown(false);
-    clearTimeout(this.localSpeakTimer);
-    if (this.props.cancelSpeech) {
-      this.props.cancelSpeech();
-    } else {
-      try {
-        window.speechSynthesis?.cancel?.();
-      } catch (_) {}
+    if (this.testSpeechCleanup) {
+      this.testSpeechToken += 1;
+      this.testSpeechCleanup();
+      this.testSpeechCleanup = null;
     }
+    clearTimeout(this.localSpeakTimer);
+    this.cancelProvider();
     this.setState({ localSpeaking: false, candidateAuditionId: null });
     if (!silent) {
       this.showToast('已立即停止播报', 'undo');
@@ -2365,6 +2391,32 @@ export class Board extends Component {
     }
   };
 
+  setSimpleExpression = enabled => {
+    if (enabled && (this.props.isSelecting || this.props.isSaving)) return;
+    this.cancelTileTouch();
+    this.recentTileActivations.clear();
+    this.stopAllSpeech(true);
+    this.setCoreMode('express', false);
+    // Store only the chosen surface. Selection, corrections and one-tap speech
+    // belong to this visit and must not be restored on a shared device.
+    persistCoreMode(enabled ? 'simple' : 'express');
+    this.setState({
+      menuDrawerOpen: false,
+      simpleExpression: enabled,
+      fullBoardReady: true
+    }, () => {
+      const root = enabled ? this.simpleRootRef.current : this.boardRootRef.current;
+      root?.querySelector(enabled ? '.SimpleExpression__card' : '#btnBoardMenu')
+        ?.focus({ preventScroll: true });
+    });
+  };
+
+  openSimpleExpression = () => this.setSimpleExpression(true);
+
+  returnToFullBoard = () => this.setSimpleExpression(false);
+
+  resetSimpleTaps = () => this.recentTileActivations.clear();
+
   updateBoardAccessibility = (key, value) => {
     this.clearTileRelease();
     this.recentTileActivations.clear();
@@ -2691,11 +2743,19 @@ export class Board extends Component {
     !this.isAnyOverlayLocked() &&
     this.state.coreMode !== 'receive';
 
+  get activeRoot() {
+    return this.state.simpleExpression ? this.simpleRootRef.current : this.boardRootRef.current;
+  }
+
+  get activeInputTarget() {
+    return this.state.simpleExpression ? this.simpleInputTarget : this.scannerInputTarget;
+  }
+
   handleScannerPointerInput = event => {
     // Scanner clicks dispatched on its selected control are non-cancelable.
     if (!event.cancelable || !this.isBoardScannerActive() ||
         !(event.target instanceof Node) || isEditableTarget(event.target) ||
-        hasOpenDialog() || !this.boardRootRef.current?.contains(event.target)) return;
+        hasOpenDialog() || !this.activeRoot?.contains(event.target)) return;
     const targetElement =
       event.target instanceof Element ? event.target : event.target.parentElement;
     if (
@@ -2706,11 +2766,11 @@ export class Board extends Component {
       return;
     }
     consumeInput(event);
-    this.scannerInputTarget.dispatchEvent(new Event(event.type, { cancelable: true }));
+    this.activeInputTarget.dispatchEvent(new Event(event.type, { cancelable: true }));
   };
 
   handleExternalInputKeyDown = event => {
-    const root = this.boardRootRef.current;
+    const root = this.activeRoot;
     if (!root || !(event.target instanceof Node)) return;
     const targetInBoard =
       root.contains(event.target) || event.target === document.body;
@@ -2721,7 +2781,8 @@ export class Board extends Component {
       this.isAnyOverlayLocked() || targetInDialog || hasOpenDialog();
     const isScannerActive = this.isBoardScannerActive();
     const isSwitchNavActive = Boolean(this.props.scannerSettings?.active);
-    const isSpeaking = this.props.isSpeaking || this.state.localSpeaking;
+    const simple = !overlayLocked && this.simpleExpressionRef.current;
+    const isSpeaking = Boolean(this.props.isSpeaking || this.state.localSpeaking || simple?.pending);
     const action = resolveExternalInputAction(event, {
       isScannerActive,
       isSpeaking,
@@ -2736,7 +2797,8 @@ export class Board extends Component {
     // must run before overlay/dialog early returns so unguarded dialogs cannot block it.
     if (action === EXTERNAL_INPUT_ACTIONS.STOP_SPEECH) {
       consumeInput(event);
-      this.stopAllSpeech(false);
+      if (simple) simple.reject();
+      else this.stopAllSpeech(false);
       return;
     }
     if (!targetInBoard || overlayLocked) return;
@@ -2745,12 +2807,20 @@ export class Board extends Component {
       if (event.repeat) consumeInput(event);
       return;
     }
+    if (simple && action === EXTERNAL_INPUT_ACTIONS.REJECT) {
+      consumeInput(event);
+      simple.reject();
+      return;
+    }
     if (action === EXTERNAL_INPUT_ACTIONS.BACK) {
       this.scanEscapeCount = 0;
       const scanner = this.scannerRef.current;
       if (isScannerActive && scanner?.state.selectedPath.length) {
         consumeInput(event);
         scanner.reset();
+      } else if (simple) {
+        consumeInput(event);
+        this.setSimpleExpression(false);
       } else if (this.state.coreMode === 'receive') {
         consumeInput(event);
         this.setCoreMode('express', true);
@@ -2791,7 +2861,7 @@ export class Board extends Component {
         // Feed the legacy scanner only explicit actions. Its automatic strategy
         // selects on every key it receives and reads the legacy keyCode field.
         consumeInput(event);
-        this.scannerInputTarget.dispatchEvent(
+        this.activeInputTarget.dispatchEvent(
           new KeyboardEvent('keydown', { keyCode, cancelable: true })
         );
         return;
@@ -3146,7 +3216,74 @@ export class Board extends Component {
     );
   }
 
+  scannerProps(simple) {
+    const visible = this.state.simpleExpression === simple;
+    return {
+      ref: visible ? this.scannerRef : null,
+      active: visible && Boolean(this.isBoardScannerActive()),
+      target: simple ? this.simpleInputTarget : this.scannerInputTarget,
+      iterationInterval: this.props.scannerSettings.delay,
+      strategy: this.props.scannerSettings.strategy,
+      advanceKeyCodes: SAFE_SCANNER_ADVANCE_KEYCODES,
+      moveBackKeyCodes: SAFE_SCANNER_MOVE_BACK_KEYCODES,
+      selectKeyCodes: SAFE_SCANNER_SELECT_KEYCODES,
+      autoDeactivateCount: 0,
+      selectDebounceTime: 0,
+      onSelect: (_, item) => item.node.focus?.(),
+      onDeactivation: () => this.handleDeactivateScanner(false)
+    };
+  }
+
   render() {
+    // A saved simple start skips the grid and predictions. After the full board
+    // has been opened, keep it mounted to retain its scroll and B1 undo stack.
+    return (
+      <>
+        {this.state.fullBoardReady && this.renderFullBoard()}
+        {this.state.simpleExpression && (
+          <div className="SimpleExpressionHost" ref={this.simpleRootRef}>
+            <Scanner {...this.scannerProps(true)}>
+              <SimpleExpressionBoard
+                key={JSON.stringify([
+                  getCommunicationStorageScopeKey(),
+                  this.props.userData?.id || this.props.userData?._id || this.props.userData?.email,
+                  this.props.communicator?.id
+                ])}
+                ref={this.simpleExpressionRef}
+                speak={this.props.speak}
+                cancel={this.cancelProvider}
+                onEmergency={this.handleOpenEmergency}
+                onFullBoard={this.returnToFullBoard}
+                dropDuplicate={this.shouldDropDuplicateTileTap}
+                resetTaps={this.resetSimpleTaps}
+                leftHanded={this.state.boardAccessibility.leftHanded}
+                highContrast={Boolean(this.state.preferences?.highContrast)}
+              />
+            </Scanner>
+          </div>
+        )}
+        {this.state.emergencyOpen && (
+          <EmergencyCommunicationDialog
+            open={this.state.emergencyOpen}
+            isScannerActive={Boolean(this.props.scannerSettings.active)}
+            onClose={() => {
+              this.stopAllSpeech(false);
+              this.setState({ emergencyOpen: false });
+            }}
+            onSpeak={this.speakText}
+            onStop={() => this.stopAllSpeech(false)}
+            onConfirm={entry => {
+              try {
+                appendCommunicationHistory(entry);
+              } catch (_) {}
+            }}
+          />
+        )}
+      </>
+    );
+  }
+
+  renderFullBoard() {
     const {
       board,
       boards,
@@ -3305,22 +3442,10 @@ export class Board extends Component {
       (audioStatus.shouldShowNotice && !this.state.audioNoticeDismissed);
 
     return (
-      <Scanner
-        ref={this.scannerRef}
-        active={Boolean(this.isBoardScannerActive())}
-        target={this.scannerInputTarget}
-        iterationInterval={this.props.scannerSettings.delay}
-        strategy={this.props.scannerSettings.strategy}
-        advanceKeyCodes={SAFE_SCANNER_ADVANCE_KEYCODES}
-        moveBackKeyCodes={SAFE_SCANNER_MOVE_BACK_KEYCODES}
-        selectKeyCodes={SAFE_SCANNER_SELECT_KEYCODES}
-        autoDeactivateCount={0}
-        selectDebounceTime={0}
-        onSelect={(_, item) => item.node.focus?.()}
-        onDeactivation={() => this.handleDeactivateScanner(false)}
-      >
+      <Scanner {...this.scannerProps(false)}>
         <div
           ref={this.boardRootRef}
+          hidden={this.state.simpleExpression || undefined}
           style={{ '--topbar-height': `${BOARD_TOPBAR_HEIGHT}px` }}
           className={classNames('Board', {
             'is-locked': this.props.isLocked,
@@ -3555,6 +3680,7 @@ export class Board extends Component {
               })}
             >
               <OutputContainer
+                suspended={this.state.simpleExpression}
                 imeLayout
                 leftHanded={leftHanded}
                 isScannerActive={effectiveScannerActive}
@@ -3929,6 +4055,9 @@ export class Board extends Component {
 
           {/* Secondary Overlays (0px main-screen footprint when closed) */}
           <BoardMenuDrawer
+            onSimpleExpression={
+              isSelecting || isSaving ? null : this.openSimpleExpression
+            }
             accessibility={this.state.boardAccessibility}
             onAccessibilityChange={this.updateBoardAccessibility}
             highContrast={highContrast}
@@ -4126,24 +4255,6 @@ export class Board extends Component {
                 : null
             }
           />
-
-          {this.state.emergencyOpen && (
-            <EmergencyCommunicationDialog
-              open={this.state.emergencyOpen}
-              isScannerActive={Boolean(this.props.scannerSettings.active)}
-              onClose={() => {
-                this.stopAllSpeech(false);
-                this.setState({ emergencyOpen: false });
-              }}
-              onSpeak={this.speakText}
-              onStop={() => this.stopAllSpeech(false)}
-              onConfirm={entry => {
-                try {
-                  appendCommunicationHistory(entry);
-                } catch (_) {}
-              }}
-            />
-          )}
 
           {this.state.accessibilityOpen && (
             <CommunicationAccessibilityDialog
