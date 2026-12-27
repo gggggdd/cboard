@@ -68,6 +68,48 @@ describe('AppContainer.handleDataRefresh', () => {
     expect(getApiObjects).toHaveBeenCalledTimes(1);
   });
 
+  it('W21 restores once on a connection-only recovery and keeps the app mounted', async () => {
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'connection');
+    const link = Object.assign(new EventTarget(), { type: 'none' });
+    Object.defineProperty(navigator, 'connection', { value: link, configurable: true });
+    const sync = jest.fn(() => Promise.resolve());
+    const connectivity = jest.fn();
+    const profile = jest.fn(() => Promise.resolve());
+    const location = jest.fn();
+    const wrapper = shallow(<AppContainer
+      isLogged lang="zh-CN" dir="ltr" displaySettings={{}}
+      intl={{ formatMessage: descriptor => descriptor.defaultMessage }}
+      getApiObjects={sync} updateConnectivity={connectivity}
+      updateUserDataFromAPI={profile} updateLoggedUserLocation={location}
+    />);
+    try {
+      const instance = wrapper.instance();
+      expect(wrapper.prop('runtimeTier')).toBe(0);
+      expect(connectivity).toHaveBeenCalledWith({ isConnected: false });
+      expect(profile).not.toHaveBeenCalled();
+      expect(sync).not.toHaveBeenCalled();
+      link.type = '3g';
+      link.dispatchEvent(new Event('change'));
+      window.dispatchEvent(new Event('online'));
+      await Promise.resolve();
+      expect(wrapper.prop('runtimeTier')).toBe(1);
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect(connectivity).toHaveBeenLastCalledWith({ isConnected: true });
+      expect(profile).toHaveBeenCalledTimes(1);
+      expect(location).not.toHaveBeenCalled();
+      link.type = 'wifi';
+      link.dispatchEvent(new Event('change'));
+      expect(wrapper.prop('runtimeTier')).toBe(2);
+      expect(wrapper.instance()).toBe(instance);
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect(connectivity).toHaveBeenCalledTimes(2);
+    } finally {
+      wrapper.unmount();
+      if (previous) Object.defineProperty(navigator, 'connection', previous);
+      else delete navigator.connection;
+    }
+  });
+
   it('keeps the throttle across a remount (new instance)', () => {
     const getApiObjects = jest.fn(() => Promise.resolve());
     const firstMount = buildInstance({ getApiObjects });

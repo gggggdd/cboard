@@ -1,6 +1,7 @@
 import {
   persistCombineReducers,
   persistReducer,
+  REHYDRATE,
   createMigrate,
   createTransform
 } from 'redux-persist';
@@ -49,7 +50,7 @@ localForage.config({
  * @param {Object} newStorage - The new storage engine (localForage/IndexedDB)
  * @returns {Object} A storage engine compatible with redux-persist
  */
-export const createMigratingStorage = (oldStorage, newStorage) => ({
+export const createMigratingStorage = (oldStorage, newStorage, protectRoot = false) => ({
   /**
    * Retrieves a value from storage, migrating from old to new if necessary.
    * Called by redux-persist on app initialization.
@@ -66,6 +67,8 @@ export const createMigratingStorage = (oldStorage, newStorage) => ({
         exception: err,
         properties: { key, step: 'indexeddb_read' }
       });
+      // Unknown is not empty. A legacy snapshot may predate offline edits.
+      if (protectRoot && key === 'persist:root') throw err;
     }
 
     try {
@@ -106,6 +109,7 @@ export const createMigratingStorage = (oldStorage, newStorage) => ({
         exception: err,
         properties: { key, step: 'localstorage_read' }
       });
+      if (protectRoot && key === 'persist:root') throw err;
     }
 
     return null;
@@ -262,30 +266,52 @@ export function createPersistenceContext({
   const strictStorage = createOrderedStorage(
     storage || (demoMode ? createAsyncMemoryStorage() : localForage)
   );
+  let unavailable = false;
+  const protectRoot = () => { unavailable = true; };
+  const guarded = {
+    ...strictStorage,
+    setItem(key, value) {
+      if (unavailable && key === 'persist:root')
+        return Promise.reject(new Error('Board storage was not restored'));
+      return strictStorage.setItem(key, value);
+    }
+  };
   const persistenceStorage = demoMode
-    ? strictStorage
-    : createMigratingStorage(legacyStorage, strictStorage);
+    ? guarded
+    : createMigratingStorage(legacyStorage, guarded, true);
+  const migrate = createMigrate(boardMigrations, { debug: false });
   const rootConfig = {
     key: 'root',
     storage: persistenceStorage,
     blacklist: ['language'],
     version: 16,
-    migrate: createMigrate(boardMigrations, { debug: false }),
+    async migrate(state, version) {
+      // redux-persist treats a fulfilled read as safe to write back, even for
+      // valid JSON whose board slice cannot be used by the board reducer.
+      if (state && Object.prototype.hasOwnProperty.call(state, 'board')) {
+        const boards = state.board?.boards;
+        if (!Array.isArray(boards) ||
+            boards.some(board => !board || typeof board !== 'object' || Array.isArray(board))) {
+          throw new Error('Cannot restore persisted boards');
+        }
+      }
+      return migrate(state, version);
+    },
     transforms: [boardSyncTransform]
   };
-  return { rootConfig, strictStorage };
+  return { rootConfig, strictStorage, protectRoot, isRootUnavailable: () => unavailable };
 }
 
 export default function createReducer(options = {}) {
-  const { rootConfig } =
-    options.persistence || createPersistenceContext(options);
+  const persistence = options.persistence || createPersistenceContext(options);
+  const { rootConfig } = persistence;
   const languagePersistConfig = {
     key: 'language',
     storage: rootConfig.storage,
     blacklist: ['langsFetched']
   };
 
-  return persistCombineReducers(rootConfig, {
+  const reduce = persistCombineReducers(rootConfig, {
     app: appReducer,
     language: persistReducer(languagePersistConfig, languageProviderReducer),
     speech: speechProviderReducer,
@@ -295,4 +321,11 @@ export default function createReducer(options = {}) {
     notification: notificationsReducer,
     subscription: subscriptionProviderReducer
   });
+  return (state, action) => {
+    // redux-persist also reports parse, migration and its own five-second
+    // timeout failures here. Seal this boot before the first automatic write.
+    if (action.type === REHYDRATE && action.key === rootConfig.key && action.err)
+      persistence.protectRoot?.();
+    return reduce(state, action);
+  };
 }

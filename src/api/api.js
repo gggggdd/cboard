@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { OFFLINE, ECONOMY, readRuntimeTier } from '../common/communicationSupport/runtimeTier';
 import { browserTurnInterruptCoordinator } from '../common/communicationSupport/turnInterruptCoordinator';
 import history from '../history';
 import { alpha2ToAlpha3T } from '@cospired/i18n-iso-languages';
@@ -260,6 +261,11 @@ class API {
     });
     this.axiosInstance.interceptors.request.use(applyCareRequestHeaders);
     this.axiosInstance.interceptors.request.use(applyCommunicationTurnHeaders);
+    this.axiosInstance.interceptors.request.use(request => {
+      if (readRuntimeTier() === OFFLINE)
+        throw Object.assign(new Error('Device is offline'), { code: 'OFFLINE' });
+      return request;
+    });
     this.axiosInstance.interceptors.response.use(
       response => response,
       error => {
@@ -534,7 +540,7 @@ class API {
     const { data } = await this.axiosInstance.post(
       `/board/byids`,
       { ids },
-      { headers }
+      { headers, timeout: readRuntimeTier() === ECONOMY ? 12000 : 30000 }
     );
     return data;
   }
@@ -551,7 +557,7 @@ class API {
     };
 
     const { data } = await this.axiosInstance.get(`/board/sync/${email}`, {
-      headers
+      headers, timeout: readRuntimeTier() === ECONOMY ? 6000 : 20000
     });
     return data;
   }
@@ -1850,6 +1856,7 @@ class API {
     if (!targets.length && !captionIsTarget) {
       return { board, hadFailure: false };
     }
+    if (readRuntimeTier() === OFFLINE) return { board, hadFailure: true };
 
     const tileUpdates = {};
     let hadFailure = false;
@@ -1865,12 +1872,22 @@ class API {
       ? this.uploadBoardCaptionMedia(board, ...(options ? [options] : []))
           .then(value => ({ value }), error => ({ error }))
       : null;
+    if (captionPromise && readRuntimeTier() === ECONOMY) await captionPromise;
 
     const uploadTarget = async tile => {
       try {
         assertNativeMediaCurrent(options);
+        const imageUpload = this.uploadTileImageMedia(tile, ...(options ? [options] : []));
+        if (readRuntimeTier() === ECONOMY) {
+          await imageUpload;
+          assertNativeMediaCurrent(options);
+          if (readRuntimeTier() === OFFLINE) {
+            hadFailure = true;
+            return;
+          }
+        }
         const [image, sound] = await Promise.all([
-          this.uploadTileImageMedia(tile, ...(options ? [options] : [])),
+          imageUpload,
           this.uploadTileSoundMedia(tile, ...(options ? [options] : []))
         ]);
         assertNativeMediaCurrent(options);
@@ -1888,10 +1905,16 @@ class API {
       }
     };
 
-    const CONCURRENCY = 5;
-    for (let i = 0; i < targets.length; i += CONCURRENCY) {
+    for (let i = 0; i < targets.length;) {
       assertNativeMediaCurrent(options);
-      await Promise.all(targets.slice(i, i + CONCURRENCY).map(uploadTarget));
+      const tier = readRuntimeTier();
+      if (tier === OFFLINE) {
+        hadFailure = true;
+        break;
+      }
+      const concurrency = tier === ECONOMY ? 1 : 5;
+      await Promise.all(targets.slice(i, i + concurrency).map(uploadTarget));
+      i += concurrency;
       assertNativeMediaCurrent(options);
     }
 

@@ -204,6 +204,78 @@ describe('existing CBoard speech engine lifecycle', () => {
     expect(elevenEngine.synthesizeSpeechElevenLabs).not.toHaveBeenCalled();
   });
 
+  test('W21 offline preselected SDK voices stay local and always finish once', () =>
+    property.seeds(213000, 256, pick => [[pick(2), pick(5)]], async trace => {
+      for (const [provider, event] of trace) {
+        const online = jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        try {
+          jest.clearAllMocks();
+          const done = jest.fn();
+          const voiceURI = provider ? cloud.voiceURI : eleven.voiceURI;
+          const pending = tts.speak('offline', { lang: 'en-US', voiceURI, onend: done });
+          await flush();
+          expect(sdk.speakTextAsync).not.toHaveBeenCalled();
+          expect(elevenEngine.synthesizeSpeechElevenLabs).not.toHaveBeenCalled();
+          expect(platform.speak).toHaveBeenCalledTimes(1);
+          const { onstart, onend, onerror } = platform.speak.mock.calls[0][0];
+          if (event === 0) { onstart(); onend(); }
+          if (event === 1) onerror({ error: 'synthesis-failed' });
+          if (event === 2) tts.cancel();
+          if (event === 3) onstart();
+          jest.advanceTimersByTime(61000);
+          await flush();
+          await pending;
+          onend();
+          onerror({ error: 'interrupted' });
+          expect(done).toHaveBeenCalledTimes(1);
+          if (event !== 0) expect(done.mock.calls[0][0]).toMatchObject({ error: true });
+          expect(jest.getTimerCount()).toBe(0);
+        } finally { online.mockRestore(); tts.cancel(); }
+      }
+    }));
+
+  test('W21 a provider that never resolves cannot pin the caller after cancel or timeout', () =>
+    property.seeds(213300, 128, pick => [[pick(2), pick(60000)]], async trace => {
+      for (const [cancel, ms] of trace) {
+        const suspended = deferred();
+        elevenEngine.synthesizeSpeechElevenLabs.mockReturnValueOnce(suspended.promise);
+        const done = jest.fn();
+        let returned = false;
+        const call = tts.speak('held', { voiceURI: eleven.voiceURI, onend: done })
+          .then(() => { returned = true; });
+        try {
+          jest.advanceTimersByTime(ms);
+          if (cancel) tts.cancel();
+          else jest.advanceTimersByTime(60000 - ms);
+          await flush();
+          expect(done).toHaveBeenCalledTimes(1);
+          expect(returned).toBe(true);
+          const next = jest.fn();
+          await tts.speak('next', { voiceURI: local.voiceURI, onend: next });
+          const msg = platform.speak.mock.calls.slice(-1)[0][0];
+          msg.onstart();
+          msg.onend();
+          expect(next).toHaveBeenCalledTimes(1);
+        } finally {
+          suspended.resolve(new Blob(['late']));
+          await call;
+          tts.cancel();
+        }
+        expect(done).toHaveBeenCalledTimes(1);
+        expect(audio.play).not.toHaveBeenCalled();
+      }
+    }));
+
+  test('W21 offline discovery never polls either voice service even with prior consent', async () => {
+    const online = jest.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      jest.clearAllMocks();
+      await expect(tts.getVoices()).resolves.toEqual([local]);
+      expect(require('../../../api').getAzureVoices).not.toHaveBeenCalled();
+      expect(elevenEngine.getElevenLabsPersonalVoices).not.toHaveBeenCalled();
+    } finally { online.mockRestore(); }
+  });
+
   test('undefined speechSynthesis returns no local voices and reports playback failure', async () => {
     window.speechSynthesis = undefined;
     let isolated;

@@ -1,4 +1,5 @@
-import * as azureSdk from 'microsoft-cognitiveservices-speech-sdk';
+import { FULL, OFFLINE, readRuntimeTier } from '../../common/communicationSupport/runtimeTier';
+import { raceWithCommunicationRequestTimeout } from '../../common/communicationSupport/communicationAi';
 import { isAndroid } from '../../cordova-util';
 import API from '../../api';
 import {
@@ -133,6 +134,8 @@ const createSpeechRequest = onend => {
   });
   let active = true;
   let timer;
+  let release;
+  const completion = new Promise(resolve => { release = resolve; });
   const runCleanups = () => {
     cleanups.forEach(fn => {
       try {
@@ -144,6 +147,7 @@ const createSpeechRequest = onend => {
     cleanups.clear();
   };
   const request = {
+    completion,
     meta: { source: 'local', cached: false },
     onCleanup(fn) {
       if (typeof fn !== 'function') return;
@@ -166,6 +170,7 @@ const createSpeechRequest = onend => {
     finish(event) {
       if (!active || request.canceling) return;
       active = false;
+      release();
       unregister?.();
       clearTimeout(timer);
       runCleanups();
@@ -228,7 +233,7 @@ const getConnectionStatus = () => {
   }
 };
 
-const initAzureSynthesizer = () => {
+const initAzureSynthesizer = azureSdk => {
   if (!AZURE_SPEECH_SUBSCR_KEY) {
     azureSynthesizer = undefined;
     return;
@@ -344,8 +349,6 @@ const enqueueSpeech = (audioData, request, meta = null) => {
   speakQueue.push({ audioData, request, meta });
   playQueue();
 };
-
-initAzureSynthesizer();
 
 export function selectLocalVoiceFallback(voices, lang) {
   const local = voices.filter(
@@ -565,7 +568,7 @@ const tts = {
     const { authToken } = session;
     const isAuthenticated = Boolean(authToken);
     const fallbackEnabled = hasCloudConsent(session);
-    const isOnline = () => navigator.onLine !== false && this.isConnected() !== false;
+    const isOnline = () => readRuntimeTier() !== OFFLINE && this.isConnected() !== false;
     const evaluateGate = () => {
       const { speechConfigured, cooldownUntil } = cloudSpeechBreaker.getState();
       return evaluateCloudFallbackEligibility({
@@ -700,11 +703,7 @@ const tts = {
         return;
       }
 
-      const currentOnline =
-        typeof navigator !== 'undefined' &&
-        typeof navigator.onLine === 'boolean'
-          ? navigator.onLine
-          : true;
+      const currentOnline = readRuntimeTier() !== OFFLINE;
       const classified = classifyCloudSpeechError(err, {
         isOnline: currentOnline && this.isConnected() !== false
       });
@@ -895,13 +894,19 @@ const tts = {
   },
 
   async getVoices() {
+    const account = currentAccount();
+    const allowDirectory = () => readRuntimeTier() === FULL && this.isConnected() &&
+      sameAccount(account, currentAccount()) && hasCloudConsent(account);
+    const directory = fetchVoices => allowDirectory()
+      ? raceWithCommunicationRequestTimeout(fetchVoices(), CLOUD_TTS_TIMEOUT_MS)
+      : [];
     const [
       azureResult,
       elevenLabsResult,
       platformResult
     ] = await Promise.allSettled([
-      hasCloudConsent() ? this.fetchAzureVoices() : [],
-      hasCloudConsent() ? this.fetchElevenLabsVoices() : [],
+      directory(() => this.fetchAzureVoices()),
+      directory(() => this.fetchElevenLabsVoices()),
       this.getPlatformVoicesAsync()
     ]);
 
@@ -920,7 +925,9 @@ const tts = {
         ? platformResult.value
         : [];
 
-    return platformVoices.concat(elevenLabsVoices).concat(azureVoices);
+    return allowDirectory()
+      ? platformVoices.concat(elevenLabsVoices).concat(azureVoices)
+      : platformVoices;
   },
 
   setTtsEngine(ttsEngineName) {
@@ -1046,9 +1053,14 @@ const tts = {
     initAppleUserAgent();
     const request = createSpeechRequest(options.onend);
     try {
-      await this._speak(text, {
-        ...options, staticPlan, staticContext, onend: request.finish
-      }, request);
+      // A driver can ignore cancellation and never resolve. Keep the existing
+      // early return on submission, but release its caller on terminal events too.
+      await Promise.race([
+        this._speak(text, {
+          ...options, staticPlan, staticContext, onend: request.finish
+        }, request),
+        request.completion
+      ]);
     } catch (_) {
       request.finish({ error: true, reason: 'synthesis' });
     }
@@ -1077,7 +1089,10 @@ const tts = {
     }
 
     // Mandarin always uses the account-scoped fallback endpoint after offline playback.
-    const voice = !hasChineseContent(text, lang) && hasCloudConsent()
+    const account = currentAccount();
+    const allowSdk = () => readRuntimeTier() === FULL && this.isConnected() &&
+      sameAccount(account, currentAccount()) && hasCloudConsent(account);
+    const voice = !hasChineseContent(text, lang) && allowSdk()
       ? this.getVoiceByVoiceURI(voiceURI) : null;
 
     if (voice && voice.voiceSource === ELEVEN_LABS) {
@@ -1131,6 +1146,7 @@ const tts = {
             await delay(backoffMs);
           }
           if (!request.isCurrent()) return;
+          if (!allowSdk()) break;
 
           const audioBlob = await elevenLabsSynthesizer.synthesizeSpeechElevenLabs(
             text,
@@ -1157,17 +1173,29 @@ const tts = {
         );
       }
     } else if (voice && voice.voiceSource === 'cloud') {
-      if (!azureSynthesizer) {
-        onend({ error: true });
-        return;
+      let azureSdk;
+      if (AZURE_SPEECH_SUBSCR_KEY) {
+        try {
+          azureSdk = await raceWithCommunicationRequestTimeout(
+            import(/* webpackChunkName: "cloud-speech" */ 'microsoft-cognitiveservices-speech-sdk'),
+            CLOUD_TTS_TIMEOUT_MS
+          );
+          if (!request.isCurrent()) return;
+          if (allowSdk() && !azureSynthesizer) initAzureSynthesizer(azureSdk);
+        } catch (_) {
+          // A missing optional chunk must not take down the local voice.
+        }
       }
+      if (!request.isCurrent()) return;
+      if (!azureSdk || !allowSdk() || !azureSynthesizer)
+        return this.speakLocal(text, { ...speakOptions, lang: voice.lang, pitch, rate, volume }, request);
       initAppleUserAgent();
       const synthesizer = azureSynthesizer;
       const resetSynthesizer = () => {
         if (azureSynthesizer === synthesizer) {
           synthesizer.close();
           azureSynthesizer = undefined;
-          initAzureSynthesizer();
+          if (allowSdk()) initAzureSynthesizer(azureSdk);
         }
       };
       // set voice to speak

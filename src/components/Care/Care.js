@@ -4,6 +4,7 @@ import CareTrialApprovals from './CareTrialApprovals';
 import CareTrialRequest from './CareTrialRequest';
 import CareCommerce from './CareCommerce';
 import { API_URL } from '../../constants';
+import { ECONOMY, OFFLINE, readRuntimeTier } from '../../common/communicationSupport/runtimeTier';
 import { getStore } from '../../store';
 import history from '../../history';
 import { logout } from '../Account/Login/Login.actions';
@@ -163,21 +164,36 @@ export const runtime = {
       e.status = 401;
       throw e;
     }
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
+    const tier = readRuntimeTier();
+    if (tier === OFFLINE) throw Object.assign(new Error('设备已离线'), { code: 'OFFLINE' });
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const shortBudget = tier === ECONOMY &&
+      (path === '/care/context' || (path === '/care/profiles' && (method || 'GET') === 'GET'));
+    const budget = shortBudget ? 3000 : 20000;
+    let timeout;
     try {
-      const response = await fetch(API_URL.replace(/\/$/, '') + path, {
+      // Bound weak-network bootstrap even if fetch ignores abort. Preserve the
+      // normal path's response/401 ordering when the native signal is available.
+      const deadline = shortBudget || !controller ? new Promise((_, reject) => {
+        timeout = setTimeout(() => {
+          reject(Object.assign(new Error('连接超时'), { code: 'ETIMEDOUT' }));
+          controller?.abort();
+        }, budget);
+      }) : null;
+      if (!deadline) timeout = setTimeout(() => controller.abort(), budget);
+      const request = fetch(API_URL.replace(/\/$/, '') + path, {
         method,
-        signal: controller.signal,
+        signal: controller?.signal,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${who.token}`
         },
         ...(body ? { body: JSON.stringify(body) } : {})
       });
+      const response = deadline ? await Promise.race([request, deadline]) : await request;
       let data;
       try {
-        data = await response.json();
+        data = deadline ? await Promise.race([response.json(), deadline]) : await response.json();
       } catch (_) {
         const e = new Error('服务响应格式异常，请稍后重试');
         e.status = response.status;

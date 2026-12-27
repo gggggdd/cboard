@@ -56,6 +56,7 @@ export class App extends Component {
      * If 'true', run the isolated no-login product demo
      */
     demoMode: PropTypes.bool,
+    runtimeTier: PropTypes.number,
     offlineReadiness: PropTypes.shape({
       status: PropTypes.oneOf(['preparing', 'ready', 'error', 'unavailable'])
     })
@@ -83,6 +84,7 @@ export class App extends Component {
 
     return (
       <div
+        data-runtime-tier={this.props.runtimeTier}
         className={classNames('App', {
           'is-dark': dark,
           'is-demo': demoMode,

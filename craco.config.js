@@ -9,6 +9,30 @@ module.exports = {
       extensions: ['.web.js', '.mjs', '.js', '.json', '.web.jsx', '.jsx']
     },
     configure: (webpackConfig, { env, paths }) => {
+      if (env === 'production') {
+        const html = webpackConfig.plugins.find(
+          plugin => plugin?.constructor?.name === 'HtmlWebpackPlugin'
+        );
+        if (html?.constructor.getHooks) {
+          // The four communication cards have inline styles. Let them paint
+          // before the blocking app stylesheet, keeping normal CSS ordering
+          // and deferred script execution for the application itself.
+          const name = 'StartupCardsBeforeStylesheet';
+          webpackConfig.plugins.push({
+            apply(compiler) {
+              compiler.hooks.compilation.tap(name, compilation => {
+                html.constructor.getHooks(compilation).alterAssetTagGroups.tap(name, tags => {
+                  const stylesheet = tag =>
+                    tag.tagName === 'link' && tag.attributes?.rel === 'stylesheet';
+                  tags.bodyTags.unshift(...tags.headTags.filter(stylesheet));
+                  tags.headTags = tags.headTags.filter(tag => !stylesheet(tag));
+                  return tags;
+                });
+              });
+            }
+          });
+        }
+      }
       if (process.env.TEST_TMP_ROOT) {
         for (const plugin of webpackConfig.plugins || []) {
           if (plugin?.constructor?.name === 'ESLintWebpackPlugin') {

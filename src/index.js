@@ -35,7 +35,7 @@ setDemoModeOverride(demoMode ? true : null);
 if (!demoMode) {
   initializeAppInsights();
 }
-const { persistor } = configureStore({}, { demoMode });
+const { persistor, isRootUnavailable } = configureStore({}, { demoMode });
 const store = getStore();
 if (!isCordova())
   installBrowserAudioOutbox({
@@ -59,6 +59,15 @@ const paypalOptions = {
   intent: 'subscription'
 };
 
+function LocalBoardWarning() {
+  if (!isRootUnavailable()) return null;
+  return (
+    <div className="LocalBoardWarning" role="alert">
+      原图板暂时读不出来，已暂停保存。可先用默认图板沟通，请保留输入后重新打开。
+    </div>
+  );
+}
+
 const renderApp = () => {
   if (isCordova()) {
     initCordovaPlugins();
@@ -67,6 +76,7 @@ const renderApp = () => {
     <ErrorBoundary>
       <Provider store={store}>
         <PersistGate persistor={persistor}>
+          <LocalBoardWarning />
           <PayPalScriptProvider
             options={paypalOptions}
             deferLoading={!legacyServicesEnabled}

@@ -14,6 +14,9 @@ import {
   setCurrentVoiceSource
 } from './SpeechProvider.actions';
 import { isAndroid } from '../../cordova-util';
+import {
+  FULL, readRuntimeTier, subscribeRuntimeTier
+} from '../../common/communicationSupport/runtimeTier';
 
 export class SpeechProvider extends Component {
   static propTypes = {
@@ -24,10 +27,27 @@ export class SpeechProvider extends Component {
     authToken: PropTypes.string
   };
 
+  directoryRequest = 0;
+
+  refreshDirectory = async () => {
+    const request = ++this.directoryRequest;
+    const account = this.props.authToken;
+    const current = () => this.mounted && request === this.directoryRequest &&
+      account === this.props.authToken && readRuntimeTier() === FULL;
+    // Let the App online handler update Redux before consulting its connection flag.
+    await Promise.resolve();
+    if (!current()) return;
+    try {
+      const voices = await this.props.getVoices(current);
+      if (current() && voices?.length) await this.props.updateLangSpeechStatus(voices);
+    } catch (err) {
+      console.error('Error getting voices:', err.message);
+    }
+  };
+
   async componentDidMount() {
+    this.mounted = true;
     const {
-      getVoices,
-      updateLangSpeechStatus,
       getTtsEngines,
       getTtsDefaultEngine,
       ttsEngine,
@@ -68,14 +88,11 @@ export class SpeechProvider extends Component {
           }
         }
       }
-      try {
-        const voices = await getVoices();
-        if (voices && voices.length) await updateLangSpeechStatus(voices);
-      } catch (err) {
-        console.error('Error getting voices:', err.message);
-      }
+      if (!this.mounted) return;
+      this.stopWatchingTier = subscribeRuntimeTier(this.refreshDirectory);
+      await this.refreshDirectory();
     }
-    setCurrentVoiceSource();
+    if (this.mounted) setCurrentVoiceSource();
   }
 
   componentDidUpdate(prevProps) {
@@ -85,6 +102,8 @@ export class SpeechProvider extends Component {
   }
 
   componentWillUnmount() {
+    this.mounted = false;
+    this.stopWatchingTier?.();
     this.stopWatchingSpeechAccount?.();
     this.stopWatchingPlatformVoices?.();
     tts.clearCloudFallbackSession?.();

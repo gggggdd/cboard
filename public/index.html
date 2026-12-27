@@ -57,6 +57,20 @@
   <script defer src="%PUBLIC_URL%/sensevoice-adapter.js"></script>
 
   <title>图语家辅助沟通</title>
+  <style>
+    #root:not(:empty) + #startup { display: none }
+    #startup {
+      position: fixed; top: 0; right: 0; bottom: 0; left: 0; overflow: auto;
+      color: #183047; background: #f4f7fa; font: 18px/1.5 system-ui, sans-serif;
+      text-align: center; padding: 8vh 12px
+    }
+    #startup p { margin: 0 auto 1em }
+    #startup div { max-width: 30em; margin: auto }
+    #startup strong {
+      display: inline-block; width: 45%; margin: 1%; padding: .65em 0;
+      font-size: 1.5em; border: 2px solid #56758c; border-radius: .5em; background: white
+    }
+  </style>
 </head>
 
 <body>
@@ -64,6 +78,10 @@
     You need to enable JavaScript to run this app.
   </noscript>
   <div id="root"></div>
+  <section id="startup" lang="zh-CN" aria-label="临时沟通卡">
+    <p role="status">正在打开图板，可以先指给对方看</p>
+    <div><strong>是</strong><strong>不是</strong><strong>等一下</strong><strong>帮帮我</strong></div>
+  </section>
 </body>
 
 </html>

@@ -1,5 +1,6 @@
 import {
   REQUEST_VOICES,
+  EMPTY_VOICES,
   RECEIVE_VOICES,
   RECEIVE_TTS_ENGINES,
   RECEIVE_TTS_DEFAULT_ENGINE,
@@ -37,6 +38,7 @@ import {
   normalizeSpeechFailureEvent
 } from './speechFallbackPolicy';
 import { showNotification } from '../../components/Notifications/Notifications.actions';
+import { FULL, readRuntimeTier } from '../../common/communicationSupport/runtimeTier';
 
 export { SPEECH_FAILURE_CODES };
 
@@ -249,6 +251,8 @@ export function syncLocalVoices(local) {
         setLangs(getSupportedLangs(available), filterLocalLangs(available))
       );
     }
+    // A partial local inventory does not prove that a saved voice was removed.
+    if (readRuntimeTier() !== FULL && options.voiceURI && options.voiceURI !== EMPTY_VOICES) return;
     if (!available.some(voice => voice.voiceURI === options.voiceURI)) {
       const fallback = selectLocalVoiceFallback(local, options.lang);
       if (fallback) dispatch(changeVoice(fallback.voiceURI, fallback.lang));
@@ -256,7 +260,7 @@ export function syncLocalVoices(local) {
   };
 }
 
-export function getVoices() {
+export function getVoices(isCurrent) {
   return async (dispatch, getState) => {
     let voices = [];
     dispatch(requestVoices());
@@ -282,6 +286,7 @@ export function getVoices() {
       };
 
       const pvoices = await tts.getVoices();
+      if (typeof isCurrent === 'function' && !isCurrent()) return [];
 
       const elevenLabsVoices = pvoices.filter(
         v => v.voiceSource === 'elevenlabs'
