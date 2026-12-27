@@ -4,7 +4,6 @@ const boards = require('./src/api/boards.json');
 const emergencyPictograms = require('./src/common/communicationSupport/emergencyPictograms.json');
 const updates = require('./src/common/communicationSupport/reviewedPictureUpdates.json');
 const corePicSeePal = require('./src/api/corePicSeePal.json');
-const supplementalVectorSymbols = require('./src/common/communicationSupport/supplementalVectorSymbols.cjs');
 
 const PRECACHE_LOCALE_PATTERN = /^(?:zh(?:-(?:CN|HK|TW|Hans|Hant))?|en(?:-US)?)$/i;
 const TRANSLATION_ANCHORS = [
@@ -282,11 +281,7 @@ function createSwPrecacheConfig(options = {}) {
         image => `${currentBuildPath}${image}`
       ),
       `${currentBuildPrefix}symbols/mulberry/tuyujia-b1-*.png`,
-      `${currentBuildPrefix}symbols/tuyujia/hold-phone.svg`,
-      `${currentBuildPrefix}symbols/tuyujia/hand-to-me.svg`,
-      ...Object.keys(supplementalVectorSymbols).map(
-        id => `${currentBuildPrefix}symbols/tuyujia/${id}.svg`
-      ),
+      `${currentBuildPrefix}symbols/tuyujia/**/*.svg`,
       `${currentBuildPrefix}symbols/mulberry/telephone_mobile_,_to.svg`,
       ...[
         'bring_,_to',

@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { hasRedCrossOnLightGround } = require('./red-cross-on-light-ground.cjs');
 const { parseArgs } = require('node:util');
 const { findTransparencyIssue } = require('../src/common/symbolTransparency.js');
 
@@ -75,7 +76,7 @@ function readIcon({ file, source, external }) {
   };
 }
 
-async function inspectIcons(icons) {
+async function inspectIcons(icons, { strictSvg = false } = {}) {
   const { chromium } = require('@playwright/test');
   const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
   const options = executablePath ? { executablePath } :
@@ -87,16 +88,20 @@ async function inspectIcons(icons) {
     const reasons = {
       corners: '四角必须完全透明',
       'white-matte': '可见范围有不透明白底矩形',
-      empty: '图片没有可见主体'
+      empty: '图片没有可见主体',
+      text: 'SVG 包含 <text>',
+      'red-cross': 'SVG 包含浅底红十字'
     };
-    await page.evaluate(source => {
-      const script = document.createElement('script');
-      script.textContent = source;
-      document.head.appendChild(script);
-    }, findTransparencyIssue.toString());
+    await page.evaluate(sources => {
+      for (const source of sources) {
+        const script = document.createElement('script');
+        script.textContent = source;
+        document.head.appendChild(script);
+      }
+    }, [findTransparencyIssue.toString(), hasRedCrossOnLightGround.toString()]);
     const results = [];
     for (let start = 0; start < icons.length; start += 100) {
-      const batch = await page.evaluate(async icons => {
+      const batch = await page.evaluate(async ({ icons, strictSvg }) => {
         const results = [];
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -107,6 +112,10 @@ async function inspectIcons(icons) {
               if (doc.documentElement.localName !== 'svg' ||
                   doc.documentElement.namespaceURI !== 'http://www.w3.org/2000/svg' ||
                   doc.querySelector('parsererror')) throw new Error('无效 SVG');
+              if (strictSvg && doc.getElementsByTagNameNS('*', 'text').length) {
+                results.push('text');
+                continue;
+              }
             }
             const img = new Image();
             img.src = url;
@@ -123,13 +132,15 @@ async function inspectIcons(icons) {
             canvas.height = h;
             ctx.drawImage(img, 0, 0);
             const { data } = ctx.getImageData(0, 0, w, h);
-            results.push(window.findTransparencyIssue(data, w, h));
+            const transparencyIssue = window.findTransparencyIssue(data, w, h);
+            const redCross = strictSvg && window.hasRedCrossOnLightGround(data, w, h);
+            results.push(redCross ? 'red-cross' : transparencyIssue);
           } catch (error) {
             results.push(error.message);
           }
         }
         return results;
-      }, icons.slice(start, start + 100));
+      }, { icons: icons.slice(start, start + 100), strictSvg });
       results.push(...batch.map(issue => reasons[issue] || issue));
     }
     return results;
@@ -144,7 +155,7 @@ async function checkSymbols(root = projectRoot) {
   return checkAssets(assets, config.exceptions);
 }
 
-async function checkAssets(assets, configuredExceptions = {}) {
+async function checkAssets(assets, configuredExceptions = {}, options) {
   const exceptions = Object.entries(configuredExceptions);
   const exempt = new Set();
   const failures = [];
@@ -166,7 +177,7 @@ async function checkAssets(assets, configuredExceptions = {}) {
     }
   }
   if (icons.length) {
-    const results = await inspectIcons(icons);
+    const results = await inspectIcons(icons, options);
     results.forEach((error, i) => {
       if (error) failures.push({ name: names[i], error });
     });
@@ -201,7 +212,11 @@ async function main() {
   process.exitCode = result.failures.length ? 1 : 0;
 }
 
-main().catch(error => {
-  console.error('图标透明检查失败', error.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch(error => {
+    console.error('图标透明检查失败', error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { checkAssets };

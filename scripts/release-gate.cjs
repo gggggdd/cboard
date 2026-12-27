@@ -456,7 +456,7 @@ async function main() {
         ...(channel === 'beta' ? ['--runTestsByPath', ...betaTests] : [])], { ...process.env, CI: 'true' });
     });
     await check('全图库完整性', () => runCommand(process.execPath, ['--test', 'scripts/symbol-profiles.test.cjs']));
-    await check('发布包与旧 SW 缓存回退测试', () => runCommand(process.execPath, ['--test', 'scripts/build-release.test.cjs']));
+    await check('发布包与旧 SW 缓存回退测试', () => runCommand(process.execPath, ['--test', 'scripts/build-release.test.cjs', 'scripts/verify-predeploy.test.cjs']));
     const usableBuild = values['skip-build'] || await check('生产构建', () => {
       const env = { ...process.env, REACT_APP_RELEASE_CHANNEL: channel, BUILD_PATH: build };
       return process.platform === 'win32'
@@ -464,7 +464,11 @@ async function main() {
         : runCommand('npm', ['run', 'build'], env);
     });
     if (usableBuild) {
-      await check('生产静态扫描', scanBuild);
+      await check('生产静态扫描', async () => {
+        await runCommand(process.execPath, ['scripts/verify-predeploy.cjs'],
+          { ...process.env, BUILD_PATH: build });
+        return scanBuild();
+      });
       await check('发布产物身份', () => {
         report.artifact = JSON.parse(fs.readFileSync(path.join(build, 'version.json'), 'utf8'));
         assert.match(report.artifact.commit, /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i);
