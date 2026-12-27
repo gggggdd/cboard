@@ -198,7 +198,8 @@
     "test:e2e:debug-browserstack": "browserstack-node-sdk playwright test --debug",
     "test:e2e:report-browserstack": "browserstack-node-sdk playwright show-report",
     "test:e2e:ui-browserstack": "browserstack-node-sdk playwright test --ui",
-    "test:e2e:install-browserstack": "browserstack-node-sdk playwright install"
+    "test:e2e:install-browserstack": "browserstack-node-sdk playwright install",
+    "verify:predeploy:e2e": "node scripts/verify-predeploy-e2e.cjs"
   },
   "funding": {
     "type": "opencollective",
