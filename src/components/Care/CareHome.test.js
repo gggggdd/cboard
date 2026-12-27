@@ -518,6 +518,39 @@ describe('patient collaboration home', () => {
     wrapper.unmount();
   });
 
+  test.each(['denied context', 'denied list', 'removed profile', 'changed context'])(
+    'a second bootstrap response overrides a transport failure: %s',
+    async scenario => {
+      const previous = { id: 'first', familyId: 'family', relationship: { role: 'patient' } };
+      localStorage.setItem('care-selection-v1:account', JSON.stringify(previous));
+      disk['care-list-v1:account'] = JSON.stringify({ profiles: [previous] });
+      const delayedPath = ['denied list', 'removed profile'].includes(scenario)
+        ? '/care/profiles' : '/care/context';
+      let complete;
+      const pending = new Promise((resolve, reject) => {
+        complete = () => {
+          if (scenario.startsWith('denied')) reject(Object.assign(new Error('denied'), { status: 403 }));
+          else resolve(scenario === 'removed profile' ? [] : { selectedProfileId: 'changed' });
+        };
+      });
+      runtime.request.mockImplementation(path => path === delayedPath
+        ? pending : Promise.reject(new Error('network unavailable')));
+      let wrapper;
+      await act(async () => {
+        wrapper = mount(<CareHome />);
+        await flush();
+      });
+      try {
+        const openedWhilePending = wrapper.update().find(CommunicationSupportPanel).length;
+        await act(async () => { complete(); await flush(); });
+        expect(openedWhilePending).toBe(0);
+        expect(wrapper.update().find(CommunicationSupportPanel)).toHaveLength(0);
+        expect(runtime.selectProfile).not.toHaveBeenCalled();
+        expect(runtime.request).toHaveBeenCalledTimes(2);
+      } finally { wrapper.unmount(); }
+    }
+  );
+
   test('restores the current account profile list and switches cached content while offline', async () => {
     const profiles = ['a', 'b'].map(id => ({
       id,
@@ -561,6 +594,9 @@ describe('patient collaboration home', () => {
     });
     wrapper.update();
     expect(wrapper.text()).toContain('only-a');
+    // A network timeout while restoring the previous selection must not
+    // trigger a second timeout (or a stale context PUT) before rendering.
+    expect(runtime.selectProfile).not.toHaveBeenCalled();
     await act(async () => {
       wrapper
         .find('button')
@@ -583,6 +619,7 @@ describe('patient collaboration home', () => {
     });
     wrapper.update();
     expect(wrapper.text()).toContain('only-b');
+    expect(runtime.selectProfile).toHaveBeenCalledWith(profiles[1]);
     expect(wrapper.text()).not.toContain('only-a');
     expect(runtime.selectProfile).toHaveBeenLastCalledWith(profiles[1]);
     wrapper.unmount();

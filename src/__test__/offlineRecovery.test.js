@@ -51,6 +51,61 @@ describe('W21 a failed offline boot may never replace the authoritative board', 
     }
   );
 
+  it.each([
+    ['empty string', ''],
+    ['false', false],
+    ['zero', 0],
+    ['missing board', JSON.stringify({ _persist: JSON.parse(encode('x'))._persist })],
+    ['invalid tiles', JSON.stringify({
+      ...JSON.parse(encode('x')),
+      board: JSON.stringify({ boards: [{ id: 'local', tiles: { damaged: true } }] })
+    })]
+  ])('keeps the last good disk value after a transient %s read', async (_, damaged) => {
+    const original = encode('saved');
+    let stored = original;
+    const storage = {
+      getItem: async k => k === key ? damaged : null,
+      setItem: async (k, value) => { if (k === key) stored = value; }
+    };
+    const legacyStorage = { getItem: async k => k === key ? encode('stale') : null };
+    const persistence = createPersistenceContext({ storage, legacyStorage });
+    const { ready, persistor, store } = start(persistence);
+    try {
+      await ready;
+      store.dispatch(updateBoard(board('newer')));
+      await persistor.flush();
+      expect(stored === original).toBe(true);
+      expect(persistence.isRootUnavailable()).toBe(true);
+    } finally { persistor.pause(); }
+    storage.getItem = async k => k === key ? stored : null;
+    const retry = start(createPersistenceContext({ storage, legacyStorage }));
+    await retry.ready;
+    retry.persistor.pause();
+    expect(retry.store.getState().board.boards[0].name).toBe('saved');
+  });
+
+  it.each(['missing', 'stale', 'verified'])(
+    'checks the migrated root before removing its legacy copy (%s readback)',
+    async readback => {
+      const original = encode('saved');
+      const legacyStorage = {
+        getItem: async k => k === key ? original : null,
+        removeItem: jest.fn()
+      };
+      const storage = {
+        getItem: jest.fn()
+          .mockResolvedValueOnce(null)
+          .mockResolvedValue(readback === 'verified' ? original :
+            readback === 'stale' ? encode('stale') : null),
+        setItem: jest.fn(async () => {})
+      };
+      const { rootConfig } = createPersistenceContext({ storage, legacyStorage });
+      expect(await rootConfig.storage.getItem(key)).toBe(original);
+      expect(storage.setItem).toHaveBeenCalledWith(key, original);
+      expect(legacyStorage.removeItem).toHaveBeenCalledTimes(readback === 'verified' ? 1 : 0);
+    }
+  );
+
   it('protects failed, malformed, timed out and late reads across flush and restart', () =>
     seeds(211000, 128, pick => [[
       ['read', 'timeout', 'invalid', 'invalid-board', 'ok'][pick(5)],

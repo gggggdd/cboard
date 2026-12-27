@@ -56,9 +56,17 @@ export const createMigratingStorage = (oldStorage, newStorage, protectRoot = fal
    * Called by redux-persist on app initialization.
    */
   async getItem(key) {
+    const guardedRoot = protectRoot && key === 'persist:root';
+    // redux-persist interprets *any* falsy value as a clean install. Only
+    // absence (null/undefined) is evidence that it is safe to initialize.
+    const requireSerializedRoot = value => {
+      if (guardedRoot && (typeof value !== 'string' || !value.length))
+        throw new Error('Invalid persisted root');
+    };
     try {
       const newValue = await newStorage.getItem(key);
       if (newValue !== null && newValue !== undefined) {
+        requireSerializedRoot(newValue);
         return newValue;
       }
     } catch (err) {
@@ -68,12 +76,13 @@ export const createMigratingStorage = (oldStorage, newStorage, protectRoot = fal
         properties: { key, step: 'indexeddb_read' }
       });
       // Unknown is not empty. A legacy snapshot may predate offline edits.
-      if (protectRoot && key === 'persist:root') throw err;
+      if (guardedRoot) throw err;
     }
 
     try {
       const oldValue = await oldStorage.getItem(key);
       if (oldValue !== null && oldValue !== undefined) {
+        requireSerializedRoot(oldValue);
         console.log(
           `Cboard: Migrating ${key} from localStorage to IndexedDB...`
         );
@@ -83,6 +92,9 @@ export const createMigratingStorage = (oldStorage, newStorage, protectRoot = fal
         });
         try {
           await newStorage.setItem(key, oldValue);
+          // A completed migration must leave at least one confirmed copy.
+          if (guardedRoot && (await newStorage.getItem(key)) !== oldValue)
+            throw new Error('Board migration readback mismatch');
           console.log(`Cboard: Successfully migrated ${key}`);
           appInsights.trackEvent({
             name: 'StorageMigration_Success',
@@ -109,7 +121,7 @@ export const createMigratingStorage = (oldStorage, newStorage, protectRoot = fal
         exception: err,
         properties: { key, step: 'localstorage_read' }
       });
-      if (protectRoot && key === 'persist:root') throw err;
+      if (guardedRoot) throw err;
     }
 
     return null;
@@ -288,10 +300,12 @@ export function createPersistenceContext({
     async migrate(state, version) {
       // redux-persist treats a fulfilled read as safe to write back, even for
       // valid JSON whose board slice cannot be used by the board reducer.
-      if (state && Object.prototype.hasOwnProperty.call(state, 'board')) {
+      if (state && (Object.prototype.hasOwnProperty.call(state, 'board') ||
+          state._persist?.version >= 16)) {
         const boards = state.board?.boards;
         if (!Array.isArray(boards) ||
-            boards.some(board => !board || typeof board !== 'object' || Array.isArray(board))) {
+            boards.some(board => !board || typeof board !== 'object' || Array.isArray(board) ||
+              (board.tiles != null && !Array.isArray(board.tiles)))) {
           throw new Error('Cannot restore persisted boards');
         }
       }
