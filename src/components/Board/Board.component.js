@@ -39,7 +39,7 @@ import {
   shouldHoldCommunicationWakeLock
 } from '../../common/communicationSupport/screenWakeLock';
 import CommunicationAccessibilityDialog from './CommunicationSupport/CommunicationAccessibilityDialog.component';
-import { WeChatSpeechHint } from './CommunicationSupport/WeChatGuidance';
+import { WeChatBanner, WeChatSpeechHint } from './CommunicationSupport/WeChatGuidance';
 
 import ExpressImeIcon from './ExpressImeIcons';
 import AsymmetricModeSwitch from './AsymmetricModeSwitch';
@@ -427,6 +427,7 @@ export class Board extends Component {
       pendingDraftRecord: null,
       hasDeferredDraft: false,
       localSpeaking: false,
+      offline: navigator.onLine === false,
       toastMessage: '',
       toastKind: 'check',
       savedPhrases: [],
@@ -484,7 +485,11 @@ export class Board extends Component {
     this.lastDesiredWakeLock = null;
   }
 
+  updateConnectivity = () => this.setState({ offline: navigator.onLine === false });
+
   componentDidMount() {
+    window.addEventListener('online', this.updateConnectivity);
+    window.addEventListener('offline', this.updateConnectivity);
     window.addEventListener('tuyujia-speech-failed', this.handleSpeechFailure);
     window.addEventListener(
       'tuyujia-speech-succeeded',
@@ -707,6 +712,8 @@ export class Board extends Component {
   }
 
   componentWillUnmount() {
+    window.removeEventListener('online', this.updateConnectivity);
+    window.removeEventListener('offline', this.updateConnectivity);
     this.wakeLockController?.dispose();
     this.wakeLockController = null;
     this.lastDesiredWakeLock = null;
@@ -3397,6 +3404,12 @@ export class Board extends Component {
             </div>
           </div>
 
+          {!isReceiveMode && !showAudioNotice && <WeChatBanner compact />}
+          {this.state.offline && !showAudioNotice && (
+            <div className="Board__offlineHint" role="status">
+              已离线，未缓存的语音可能无法播放。听不到时请给对方看大字。
+            </div>
+          )}
           {/* Speech fallback notice with intuitive muted-speaker -> look-at-picture SVG */}
           {showAudioNotice && (
             <div

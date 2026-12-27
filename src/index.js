@@ -26,6 +26,8 @@ import { legacyServicesEnabled } from './legacyServices';
 import { installBrowserAudioOutbox } from './common/communicationSupport/browserAudioOutbox';
 import { clearReleaseRefreshParam } from './components/Settings/Tuyujia/releaseChannel';
 
+import ErrorBoundary from './ErrorBoundary';
+
 clearReleaseRefreshParam();
 
 const demoMode = isDemoMode();
@@ -62,28 +64,30 @@ const renderApp = () => {
     initCordovaPlugins();
   }
   ReactDOM.render(
-    <Provider store={store}>
-      <PersistGate persistor={persistor}>
-        <PayPalScriptProvider
-          options={paypalOptions}
-          deferLoading={!legacyServicesEnabled}
-        >
-          <SpeechProvider>
-            <LanguageProvider>
-              <ThemeProvider>
-                <SubscriptionProvider>
-                  <PlatformRouter>
-                    <DndProvider backend={TouchBackend} options={dndOptions}>
-                      <Route path="/" component={App} />
-                    </DndProvider>
-                  </PlatformRouter>
-                </SubscriptionProvider>
-              </ThemeProvider>
-            </LanguageProvider>
-          </SpeechProvider>
-        </PayPalScriptProvider>
-      </PersistGate>
-    </Provider>,
+    <ErrorBoundary>
+      <Provider store={store}>
+        <PersistGate persistor={persistor}>
+          <PayPalScriptProvider
+            options={paypalOptions}
+            deferLoading={!legacyServicesEnabled}
+          >
+            <SpeechProvider>
+              <LanguageProvider>
+                <ThemeProvider>
+                  <SubscriptionProvider>
+                    <PlatformRouter>
+                      <DndProvider backend={TouchBackend} options={dndOptions}>
+                        <Route path="/" component={App} />
+                      </DndProvider>
+                    </PlatformRouter>
+                  </SubscriptionProvider>
+                </ThemeProvider>
+              </LanguageProvider>
+            </SpeechProvider>
+          </PayPalScriptProvider>
+        </PersistGate>
+      </Provider>
+    </ErrorBoundary>,
     document.getElementById('root')
   );
 };

@@ -743,6 +743,7 @@ button.CommunicationSupportPanel__pictogramSuggestion:focus-visible {
 }
 
 .CommunicationSupportPanel__emergencyScreen {
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   background: #fff8f3;
 }
 
@@ -754,7 +755,7 @@ button.CommunicationSupportPanel__pictogramSuggestion:focus-visible {
   margin: 0 auto 14px;
   max-width: 960px;
   color: #603226;
-  font-size: 16px;
+  font-size: 1rem;
   text-align: center;
 }
 
@@ -4034,7 +4035,7 @@ button.CommunicationSupportPanel__pictogramSuggestion {
   border-radius: 10px;
   background: #10201d;
   color: #ffffff;
-  font-size: 12px;
+  font-size: .75rem;
   font-weight: 700;
 }
 

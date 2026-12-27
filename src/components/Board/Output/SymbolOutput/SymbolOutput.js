@@ -558,7 +558,13 @@ class SymbolOutput extends PureComponent {
     return (
       <div className="SymbolOutput SymbolOutput--ime">
         {/* B1: Fixed 64px Sequence Display or Gentle Visual Empty Guide */}
-        {isEmpty && symbols.length === 0 ? (
+        {isEmpty && canUndoDelete ? (
+          <div className="SymbolOutput__b1Empty">
+            <button type="button" className="SymbolOutput__undoClear" onClick={onUndoDelete}>
+              撤销清空
+            </button>
+          </div>
+        ) : isEmpty && symbols.length === 0 ? (
           <div className="SymbolOutput__b1Empty">
             <div className="SymbolOutput__b1EmptyMain">
               <span className="SymbolOutput__b1EmptySeq" aria-hidden="true">

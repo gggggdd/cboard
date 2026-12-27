@@ -1,7 +1,7 @@
 const STORAGE_KEY = 'tuyujia-board-accessibility';
 
 export const DEFAULT_BOARD_ACCESSIBILITY = Object.freeze({
-  tapDedupMs: 0,
+  tapDedupMs: 350,
   touchRelease: false,
   leftHanded: false,
   beginnerMask: false,
@@ -12,7 +12,8 @@ export function loadBoardAccessibility() {
   try {
     const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY));
     return {
-      tapDedupMs: [250, 450].includes(saved?.tapDedupMs) ? saved.tapDedupMs : 0,
+      tapDedupMs: [0, 250, 350, 450].includes(saved?.tapDedupMs)
+        ? saved.tapDedupMs : DEFAULT_BOARD_ACCESSIBILITY.tapDedupMs,
       touchRelease: saved?.touchRelease === true,
       leftHanded: saved?.leftHanded === true,
       beginnerMask: saved?.beginnerMask === true,

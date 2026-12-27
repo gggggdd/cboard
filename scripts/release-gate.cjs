@@ -401,6 +401,7 @@ async function probeBrowser(base, channel, check, report) {
 
 function scanBuild() {
   const index = fs.readFileSync(path.join(build, 'index.html'), 'utf8');
+  assert.doesNotMatch(index, /googletagmanager\.com|gtag\.js/i);
   const resources = [...index.matchAll(/\b(?:src|href|srcset|poster|data|action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)]
     .map(match => match[1] ?? match[2] ?? match[3])
     .filter(value => /(?:^|[\s,])http:\/\//i.test(value));

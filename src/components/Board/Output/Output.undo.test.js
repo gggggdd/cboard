@@ -26,6 +26,7 @@ const initial = [
 const cancelSpeech = jest.fn();
 let setOutput;
 function Harness({
+  imeLayout = false,
   outputScope = 'synthetic:one',
   isLiveMode = false,
   seed = initial,
@@ -38,6 +39,7 @@ function Harness({
     <IntlProvider locale="zh-CN" messages={zhMessages}>
       <Scanner active={false}>
         <OutputContainer
+          imeLayout={imeLayout}
           intl={intl}
           output={output}
           changeOutput={update}
@@ -190,4 +192,13 @@ test('recovery does not survive unmount or get persisted to browser storage', ()
   wrapper = mount(<Harness seed={[]} />);
   expect(undoButton(wrapper)).toHaveLength(0);
   write.mockRestore();
+});
+
+test('IME empty bar restores the original sequence directly after clear', () => {
+  wrapper = mount(<Harness imeLayout />);
+  control(wrapper, 'onClearClick');
+  expect(symbols(wrapper)).toEqual([]);
+  wrapper.find('button.SymbolOutput__undoClear').simulate('click');
+  expect(symbols(wrapper)).toEqual(initial);
+  expect(wrapper.find('button.SymbolOutput__undoClear')).toHaveLength(0);
 });

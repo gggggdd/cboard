@@ -12,6 +12,7 @@ import { getStore } from '../../store';
 import { ElevenLabsEngine, validateApiKeyFormat } from './engine/elevenlabs';
 import { ELEVEN_LABS } from './SpeechProvider.constants';
 import {
+  cachedMandarinClips,
   planStaticMandarin,
   playStaticMandarin,
   unlockStaticMandarin
@@ -750,7 +751,10 @@ const tts = {
     ).catch(() => ({ ok: false, reason: 'playback' }));
     if (!request.isCurrent()) return;
     if (result.ok) {
-      request.meta = { source: 'static', cached: false };
+      request.meta = {
+        source: 'static',
+        cached: options.staticPlan.every(url => Boolean(options.cachedClips?.has(url)))
+      };
       options.onend();
       return;
     }
@@ -1058,6 +1062,14 @@ const tts = {
       onend,
       onLocalVoices
     } = speakOptions;
+    if (speakOptions.staticContext && speakOptions.staticPlan && 'caches' in window) {
+      const cachedClips = await cachedMandarinClips(speakOptions.staticPlan);
+      if (!request.isCurrent()) return;
+      speakOptions = { ...speakOptions, cachedClips };
+      if (speakOptions.staticPlan.every(url => cachedClips.has(url))) {
+        return this._attemptStaticOrCloud(text, speakOptions, request);
+      }
+    }
     if (speakOptions.preferStatic && speakOptions.staticPlan) {
       return this._attemptStaticOrCloud(text, speakOptions, request);
     }

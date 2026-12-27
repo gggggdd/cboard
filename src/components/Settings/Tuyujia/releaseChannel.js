@@ -180,10 +180,13 @@ export async function fetchReleaseManifest({
 } = {}) {
   if (typeof fetchImpl !== 'function') return null;
   const controller =
-    !signal && typeof AbortController === 'function'
+    typeof AbortController === 'function'
       ? new AbortController()
       : null;
-  const effectiveSignal = signal || (controller ? controller.signal : undefined);
+  const effectiveSignal = controller?.signal || signal;
+  const cancel = () => controller?.abort();
+  if (signal?.aborted) return null;
+  signal?.addEventListener('abort', cancel);
   const timeout =
     controller && timeoutMs > 0
       ? setTimeout(() => controller.abort(), timeoutMs)
@@ -201,6 +204,7 @@ export async function fetchReleaseManifest({
   } catch {
     return null;
   } finally {
+    signal?.removeEventListener('abort', cancel);
     if (timeout) clearTimeout(timeout);
   }
 }

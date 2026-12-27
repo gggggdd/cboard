@@ -844,7 +844,7 @@ describe('Board accessibility settings', () => {
   test('starts with the original grid, touch handlers and layout', () => {
     const wrapper = render();
     expect(wrapper.find(BoardMenuDrawer).prop('accessibility')).toEqual({
-      tapDedupMs: 0,
+      tapDedupMs: 350,
       touchRelease: false,
       leftHanded: false,
       beginnerMask: false,
@@ -877,10 +877,11 @@ describe('Board accessibility settings', () => {
     );
     const settings = drawer.find('fieldset.BoardAccessibilitySettings');
     const levels = settings.find('select');
-    expect(levels.prop('value')).toBe(0);
+    expect(levels.prop('value')).toBe(350);
     expect(levels.find('option').map(option => option.prop('value'))).toEqual([
       0,
       250,
+      350,
       450
     ]);
     levels.simulate('change', { target: { value: '250' } });
@@ -904,9 +905,27 @@ describe('Board accessibility settings', () => {
     drawer.unmount();
   });
 
-  test.each([250, 450])('drops repeat hits on the same tile for %i ms', ms => {
+  test('default filters a four-tap burst but accepts a different card', () => {
     const onTileClick = jest.fn();
     const wrapper = render({ onTileClick });
+    const clock = jest.spyOn(Date, 'now');
+    try {
+      for (const ms of [0, 30, 60, 94]) {
+        clock.mockReturnValue(1000 + ms);
+        wrapper.instance().handleTileClick(tiles[0]);
+      }
+      wrapper.instance().handleTileClick(tiles[2]);
+      expect(onTileClick.mock.calls.map(([tile]) => tile.id)).toEqual(['water', 'help']);
+    } finally {
+      clock.mockRestore();
+      wrapper.unmount();
+    }
+  });
+
+  test.each([250, 350, 450])('drops repeat hits on the same tile for %i ms', ms => {
+    const onTileClick = jest.fn();
+    const wrapper = render({ onTileClick });
+    setAccessibility(wrapper, 'tapDedupMs', 0);
     const activate = wrapper.instance().handleTileClick;
     const clock = jest.spyOn(Date, 'now').mockReturnValue(1000);
     try {
@@ -954,6 +973,7 @@ describe('Board accessibility settings', () => {
         });
       const clock = jest.spyOn(Date, 'now').mockReturnValue(1000);
       try {
+        setAccessibility(wrapper, 'tapDedupMs', 0);
         water();
         water();
         expect(changeOutput).toHaveBeenCalledTimes(2);

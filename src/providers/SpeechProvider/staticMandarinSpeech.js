@@ -103,10 +103,25 @@ export function unlockStaticMandarin() {
   }
 }
 
-function decodeClip(context, url, signal) {
+// sw-precache uses a revision query. Match only the static dictionary paths,
+// even before a newly installed worker controls this page.
+export async function cachedMandarinClips(plan) {
+  const clips = new Map();
+  try {
+    await Promise.all([...new Set(plan)].map(async url => {
+      const response = await window.caches.match(url, { ignoreSearch: true });
+      if (response?.status === 200) clips.set(url, response);
+    }));
+  } catch (_) {
+    // Private browsing may deny CacheStorage access.
+  }
+  return clips;
+}
+
+function decodeClip(context, url, signal, cached) {
   // Fetch the complete precached response without an Audio element's Range
   // request. The callback form also supports older WebKit implementations.
-  return fetch(url, { signal }).then(response => {
+  return (cached ? Promise.resolve(cached) : fetch(url, { signal })).then(response => {
     if (!response.ok) throw new Error('Offline clip unavailable');
     return response.arrayBuffer();
   }).then(data => new Promise((resolve, reject) => {
@@ -114,11 +129,11 @@ function decodeClip(context, url, signal) {
   }));
 }
 
-function playDecoded(plan, { context, resume }, { rate, volume, request }) {
+function playDecoded(plan, { context, resume }, { rate, volume, request, cachedClips }) {
   return new Promise(resolve => {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const nodes = [];
-    const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), 5000);
+    let timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), 5000);
     let gain;
     let settled = false;
     let scheduled = false;
@@ -140,7 +155,7 @@ function playDecoded(plan, { context, resume }, { rate, volume, request }) {
     if (settled) return;
     const decoded = new Map();
     const getBuffer = url => {
-      if (!decoded.has(url)) decoded.set(url, decodeClip(context, url, controller?.signal));
+      if (!decoded.has(url)) decoded.set(url, decodeClip(context, url, controller?.signal, cachedClips?.get(url)));
       return decoded.get(url);
     };
     Promise.all(plan.map(getBuffer)).then(async buffers => {
@@ -165,6 +180,8 @@ function playDecoded(plan, { context, resume }, { rate, volume, request }) {
       }
       nodes[nodes.length - 1].onended = () => finish({ ok: true });
       clearTimeout(timer);
+      timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }),
+        5000 + (nextStart - context.currentTime) * 1000);
     }).catch(() => finish({ ok: false, reason: 'playback' }));
   });
 }
@@ -174,7 +191,7 @@ export async function playStaticMandarin(plan, unlockedContext, options, request
   const requestedVolume = Number(options.volume);
   const volume = Number.isFinite(requestedVolume) ? Math.min(1, Math.max(0, requestedVolume)) : 1;
   if (unlockedContext) {
-    const result = await playDecoded(plan, unlockedContext, { rate, volume, request });
+    const result = await playDecoded(plan, unlockedContext, { rate, volume, request, cachedClips: options.cachedClips });
     if (result.ok || result.scheduled || !request.isCurrent()) return result;
   }
 

@@ -871,7 +871,7 @@
   color: #ffffff;
   border-radius: 12px;
   padding: 9px 12px;
-  font-size: 12px;
+  font-size: .75rem;
   font-weight: 700;
   pointer-events: none;
   display: flex;
@@ -886,7 +886,7 @@
   color: #344d48;
   background: #fff7ed;
   border-bottom: 1.5px solid #f4d0a6;
-  font-size: 13px;
+  font-size: .8125rem;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -903,7 +903,7 @@
 }
 
 .Board__speechNoticeCopy small {
-  font-size: 12px;
+  font-size: .75rem;
   font-weight: 600;
   color: #5c3704;
   line-height: 1.35;
@@ -1088,7 +1088,7 @@
   flex-direction: column;
   align-items: center;
   gap: 5px;
-  font-size: 13px;
+  font-size: .8125rem;
   font-weight: 700;
   color: #3e544f;
 }
@@ -1193,7 +1193,7 @@
 
 .ExpressImeFullscreen__foot {
   flex: 0 0 auto;
-  padding: 10px 12px 14px;
+  padding: 10px 12px calc(14px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid #d5dfdc;
   background: #ffffff;
   display: flex;
@@ -1242,7 +1242,7 @@
 
 .ExpressImeModalHero p {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: .75rem;
   color: #3e544f;
 }
 
@@ -1419,7 +1419,7 @@
 }
 
 .ExpressImeSheet {
-  padding: 12px 14px 18px;
+  padding: 12px 14px calc(18px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -2534,4 +2534,19 @@ button.Board__releaseTarget .TileShape::before {
 .CommunicationSupportHighContrast :focus-visible {
   outline: 3px solid var(--hc-focus-ring);
   outline-offset: 2px;
+}
+
+.ExpressImeFullscreen__head .ExpressImeTopBtn--sos,
+.DualClarification__head .DualClarification__headBtn.ExpressImeTopBtn--sos,
+.Board .ExpressImeTopBtn--sos,
+.Board .Board__receiveSosBtn {
+  font-size: clamp(13px, .8125rem, 6.5vw);
+  flex-shrink: 0;
+}
+
+.Board__offlineHint {
+  font-size: .8125rem;
+  color: #5c3704;
+  padding: 4px 8px;
+  background: #fff4d6;
 }

@@ -36,14 +36,15 @@ function CopyLink() {
     {status && <span role="status">{status}</span>}</>;
 }
 
-export function WeChatBanner() {
+export function WeChatBanner({ compact = false }) {
   const [dismissed, setDismissed] = useState(() => {
     try { return sessionStorage.getItem(sessionKey) === '1'; } catch (_) { return false; }
   });
   if (!isWeChatBrowser() || dismissed) return null;
   return <div className="WeChatGuidance__banner" role="note">
-    <span>微信内语音功能可能受限，点右上角 ··· → 在浏览器打开（推荐 {browserNames()}）</span>
-    <CopyLink />
+    {compact ? <span>点右上角「在浏览器打开」，可添加到桌面，缓存后离线使用</span> : <>
+    <span>微信内语音功能可能受限，点右上角 ··· → 在浏览器打开（推荐 {browserNames()}），可添加到桌面，缓存后离线使用</span>
+    <CopyLink /></>}
     <button type="button" className="WeChatGuidance__close" aria-label="关闭微信提示" onClick={() => {
       try { sessionStorage.setItem(sessionKey, '1'); } catch (_) { /* still dismiss for this view */ }
       setDismissed(true);

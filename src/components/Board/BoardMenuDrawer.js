@@ -303,6 +303,7 @@ export default function BoardMenuDrawer({
                 >
                   <option value={0}>关闭</option>
                   <option value={250}>轻度（250 ms）</option>
+                  <option value={350}>标准（350 ms）</option>
                   <option value={450}>重度（450 ms）</option>
                 </select>
               </label>

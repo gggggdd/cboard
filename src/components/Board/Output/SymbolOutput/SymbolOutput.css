@@ -623,3 +623,27 @@ svg.Output__icon__lg {
   border: 2.5px solid #000000;
   color: #ffffff;
 }
+
+.SymbolOutput__undoClear {
+  min-width: 48px;
+  min-height: 48px;
+  margin: auto;
+  background: #146152;
+  color: white;
+  border: 0;
+  border-radius: 12px;
+  padding: 0 16px;
+  font-size: 1rem;
+}
+
+.SymbolOutput__b2Btn--sos {
+  font-size: clamp(12px, .6875rem, 6vw);
+}
+
+.SymbolOutput__b1EmptyText {
+  font-size: clamp(12px, .75rem, 4.4vw);
+}
+
+.SymbolOutput__b1EmptyText strong {
+  font-size: clamp(13px, .8125rem, 5vw);
+}

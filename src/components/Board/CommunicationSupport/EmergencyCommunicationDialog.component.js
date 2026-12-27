@@ -154,6 +154,7 @@ export default function EmergencyCommunicationDialog({
         />
       </div>
       <DialogContent className="CommunicationSupportPanel__emergencyScreen">
+        <div role="note">仅作辅助沟通，非医疗诊断；紧急情况请直接拨打 120</div>
         <p className="CommunicationSupportPanel__emergencyHint">
           <PatientVisualIcon kind="speak" size={22} />
           <span>点击一句即可放大并尝试朗读。如果听不到，请直接向对方展示大字。</span>
